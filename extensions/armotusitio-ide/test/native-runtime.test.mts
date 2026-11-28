@@ -158,12 +158,16 @@ for (const provider of ['codex', 'claude'] as const) {
 		});
 
 		test('a provider that dies while starting is retried once (R06)', async () => {
-			const h = await harness(provider, { FAKE_HANDSHAKE: 'die-once' });
+			const h = await harness(provider, { FAKE_HANDSHAKE: 'die-once', ...(provider === 'claude' ? { FAKE_STARTUP_DELAY_MS: '600' } : {}) });
 			try {
 				const session = await h.session();
 				const result = await session.runTurn('hello after retry', 'conversation');
 				assert.equal(result.status, 'completed');
 				assert.equal((await h.pids()).length, 2);
+				if (provider === 'claude') {
+					const wire = (await fs.readFile(path.join(h.state, 'wire-input.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+					assert.deepEqual(wire.map(message => message.type), ['control_request', 'user']);
+				}
 			} finally { await h.close(); }
 		});
 
@@ -252,6 +256,32 @@ for (const provider of ['codex', 'claude'] as const) {
 		});
 	});
 }
+
+describe('Claude startup control handshake', () => {
+	test('waits for a delayed initialize acknowledgement before sending exactly one user turn', async () => {
+		const h = await harness('claude', { FAKE_INITIALIZE_DELAY_MS: '600' });
+		try {
+			const session = await h.session();
+			const result = await session.runTurn('one message after initialization', 'conversation');
+			const wire = (await fs.readFile(path.join(h.state, 'wire-input.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+			assert.deepEqual({ status: result.status, pids: (await h.pids()).length, frames: wire.map(message => message.type), request: wire[0].request },
+				{ status: 'completed', pids: 1, frames: ['control_request', 'user'], request: { subtype: 'initialize' } });
+		} finally { await h.close(); }
+	});
+
+	for (const mode of ['hang', 'wrong-id', 'init-error']) {
+		test('never sends a user turn when initialize returns ' + mode, async () => {
+			const h = await harness('claude', { FAKE_HANDSHAKE: mode }, true, 4000);
+			try {
+				const session = await h.session();
+				await assert.rejects(session.runTurn('must not be delivered', 'conversation'), { code: mode === 'init-error' ? 'RUNTIME_PROVIDER_ERROR' : 'RUNTIME_REQUEST_TIMEOUT' });
+				const wire = (await fs.readFile(path.join(h.state, 'wire-input.log'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+				assert.deepEqual({ state: session.state, pids: (await h.pids()).length, frames: wire.map(message => message.type), orphans: await settledPids(await h.pids()) },
+					{ state: 'failed', pids: mode === 'init-error' ? 1 : 2, frames: mode === 'init-error' ? ['control_request'] : ['control_request', 'control_request'], orphans: [] });
+			} finally { await h.close(); }
+		});
+	}
+});
 
 test('provider switch creates a new session for the other provider with an explicit handoff (S19)', async () => {
 	const h = await harness('codex');

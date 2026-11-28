@@ -119,6 +119,7 @@ export const FAKE_CLAUDE = String.raw`if (process.argv.includes('--version')) { 
 if (process.argv.includes('--help')) { console.log((process.env.FAKE_HELP || '--input-format --session-id --resume --fork-session --permission-prompt-tool --permission-prompts --include-partial-messages')); process.exit(0); }` + COMMON + String.raw`
 const readline = require('readline');
 const { spawn } = require('child_process');
+if (process.env.FAKE_STARTUP_DELAY_MS) { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, Number(process.env.FAKE_STARTUP_DELAY_MS)); }
 if (process.env.FAKE_HANDSHAKE === 'die-once' && once('died-once')) { process.exit(1); }
 const args = process.argv.slice(2);
 const flag = name => { const index = args.indexOf(name); return index === -1 ? undefined : args[index + 1]; };
@@ -148,6 +149,16 @@ async function approve(toolName, input) {
 let busy = Promise.resolve();
 readline.createInterface({ input: process.stdin }).on('line', line => { busy = busy.then(() => turn(JSON.parse(line))); });
 async function turn(message) {
+	fs.appendFileSync(path.join(state, 'wire-input.log'), JSON.stringify(message) + '\n');
+	if (message.type === 'control_request' && message.request.subtype === 'initialize') {
+		if (process.env.FAKE_HANDSHAKE === 'hang') { return; }
+		if (process.env.FAKE_INITIALIZE_DELAY_MS) { await sleep(Number(process.env.FAKE_INITIALIZE_DELAY_MS)); }
+		const response = process.env.FAKE_HANDSHAKE === 'init-error'
+			? { subtype: 'error', request_id: message.request_id, error: 'Authentication required' }
+			: { subtype: 'success', request_id: process.env.FAKE_HANDSHAKE === 'wrong-id' ? 'another-request' : message.request_id, response: {} };
+		write({ type: 'control_response', response });
+		return;
+	}
 	const text = message.message.content[0].text;
 	const sessions = loadSessions();
 	const previous = sessions[session].messages.at(-1);

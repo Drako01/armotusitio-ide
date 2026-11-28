@@ -21,16 +21,14 @@ import { validateChatImages } from '../native-chat-images.ts';
 import { parseAgentTodos } from '../native-run-steps.ts';
 import { RuntimeError, type AdapterHost, type AgentAdapter, type AgentConnection, type RuntimeCapabilities, type SessionOpenOptions, type ToolCall, type TurnInput, type TurnResult } from './contracts.ts';
 import { MAX_TEXT_CHARS } from './event-bridge.ts';
-import { ProviderRequestError } from './json-rpc.ts';
+import { DEFAULT_REQUEST_TIMEOUT_MS, ProviderRequestError } from './json-rpc.ts';
+import { redactSecrets } from '../native-redact.ts';
 import { startProviderProcess, type ProviderProcess } from './provider-process.ts';
 
 const run = promisify(execFile);
 /** Same bound as the one-shot transport: a session never takes more than this many agent turns per user message. */
 const DEFAULT_MAX_TURNS = 40;
 const MAX_LINE = 4 * 1024 * 1024;
-/** How long a CLI process must stay up before the first message is written; a refused resume takes longer to report. */
-const STARTUP_GRACE_MS = 300;
-const RESUME_GRACE_MS = 2500;
 const RUNNER = 'mcp__ats-runner';
 
 const FILE_TOOLS = new Set(['Edit', 'MultiEdit', 'Write', 'NotebookEdit']);
@@ -53,6 +51,8 @@ export function claudeToolCall(name: string, input: Record<string, unknown>): To
 
 export class ClaudeAdapter implements AgentAdapter {
 	readonly provider = 'claude' as const;
+	private readonly initializationTimeoutMs: number;
+	constructor(initializationTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS) { this.initializationTimeoutMs = initializationTimeoutMs; }
 
 	async capabilities(env: NodeJS.ProcessEnv): Promise<RuntimeCapabilities> {
 		const command = await resolveNativeCommand('claude', ['--help'], env);
@@ -75,7 +75,7 @@ export class ClaudeAdapter implements AgentAdapter {
 	}
 
 	async open(options: SessionOpenOptions, host: AdapterHost): Promise<AgentConnection> {
-		const connection = new ClaudeConnection(options, host);
+		const connection = new ClaudeConnection(options, host, this.initializationTimeoutMs);
 		await connection.start();
 		return connection;
 	}
@@ -101,6 +101,7 @@ class ClaudeConnection implements AgentConnection {
 	private process?: ProviderProcess;
 	private readonly options: SessionOpenOptions;
 	private readonly host: AdapterHost;
+	private readonly initializationTimeoutMs: number;
 	private turn?: ActiveTurn;
 	private buffer = '';
 	private decoder = new StringDecoder('utf8');
@@ -110,11 +111,13 @@ class ClaudeConnection implements AgentConnection {
 	private persisted = false;
 	/** The first process of a fork reports the new id; later processes resume that id. */
 	private forking: boolean;
+	private initialization?: { requestId: string; resolve(): void; reject(error: Error): void };
 	private exitedResolve!: (exit: { code: number | null; expected: boolean }) => void;
 	readonly exited = new Promise<{ code: number | null; expected: boolean }>(resolve => { this.exitedResolve = resolve; });
 
-	constructor(options: SessionOpenOptions, host: AdapterHost) {
+	constructor(options: SessionOpenOptions, host: AdapterHost, initializationTimeoutMs: number) {
 		this.options = options; this.host = host;
+		this.initializationTimeoutMs = initializationTimeoutMs;
 		this.forking = !!(options.resume && options.fork);
 		this.resumed = !!options.resume && !options.fork;
 		this.nativeSessionId = options.resume && !options.fork ? options.resume : options.fork ? '' : randomUUID();
@@ -149,13 +152,27 @@ class ClaudeConnection implements AgentConnection {
 		this.buffer = ''; this.decoder = new StringDecoder('utf8');
 		child.child.stdout.on('data', (chunk: Buffer) => this.receive(this.decoder.write(chunk)));
 		void child.exited.then(exit => this.processExited(child, exit));
-		// The CLI prints nothing until the first message, so a process that dies right away (bad flags, missing session, auth)
-		// is caught here, before any input is written: the start can be retried without risking a duplicated turn.
-		const early = await Promise.race([child.exited.then(() => true), new Promise<false>(resolve => setTimeout(() => resolve(false), fresh ? STARTUP_GRACE_MS : RESUME_GRACE_MS).unref())]);
-		if (early) {
-			const stderr = child.stderr();
-			// A CLI that explains itself (unknown session, authentication) is not retried; a silent death is, once.
-			throw stderr.trim() ? new ProviderRequestError(1, stderr.trim().slice(-300)) : new RuntimeError('RUNTIME_START_FAILED', true);
+		// The stream-json control handshake acknowledges readiness without sending a user turn. A slow startup or a
+		// refused resume must fail here, where the manager can retry safely, rather than after a prompt was delivered.
+		const requestId = randomUUID();
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const initialized = new Promise<void>((resolve, reject) => {
+			this.initialization = { requestId, resolve, reject };
+			timer = setTimeout(() => reject(new RuntimeError('RUNTIME_REQUEST_TIMEOUT', true)), this.initializationTimeoutMs);
+		});
+		try {
+			child.child.stdin.write(JSON.stringify({ type: 'control_request', request_id: requestId, request: { subtype: 'initialize' } }) + '\n');
+			await Promise.race([initialized, child.exited.then(() => {
+				const stderr = child.stderr().trim();
+				throw stderr ? new ProviderRequestError(1, stderr.slice(-300)) : new RuntimeError('RUNTIME_START_FAILED', true);
+			})]);
+		} catch (error) {
+			child.stop();
+			await child.exited;
+			throw error;
+		} finally {
+			clearTimeout(timer);
+			this.initialization = undefined;
 		}
 		if (!this.forking) { this.host.emit({ payload: { type: 'session.ready', nativeSessionId: this.nativeSessionId, resumed: !fresh, ...(options.model ? { model: options.model } : {}) } }); }
 	}
@@ -230,6 +247,16 @@ class ClaudeConnection implements AgentConnection {
 		try { event = JSON.parse(line); }
 		catch { this.host.emit({ payload: { type: 'diagnostic', source: 'claude', text: 'invalid-json: ' + line.slice(0, 200) } }); return; }
 		if (!event || typeof event !== 'object') { return; }
+		if (event.type === 'control_response') {
+			const response = event.response as { request_id?: string; subtype?: string; error?: string } | undefined;
+			if (this.initialization && response?.request_id === this.initialization.requestId) {
+				if (response.subtype === 'success') { this.initialization.resolve(); }
+				else if (response.subtype === 'error' && typeof response.error === 'string') {
+					this.initialization.reject(new ProviderRequestError(1, redactSecrets(response.error).slice(-300)));
+				} else { this.initialization.reject(new RuntimeError('RUNTIME_PROTOCOL_ERROR')); }
+			}
+			return;
+		}
 		if (validSessionId(event.session_id) && !this.forking) { this.persisted = true; }
 		if (this.forking && validSessionId(event.session_id)) {
 			this.persisted = true;
