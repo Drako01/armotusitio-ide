@@ -2,10 +2,11 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import * as fs from 'node:fs/promises';
+import fsDefault, * as fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { acquireInstallLock } from '../src/native-install-lock.ts';
@@ -18,6 +19,20 @@ async function withDirectory(work: (directory: string) => Promise<void>): Promis
 	try { await work(directory); } finally { await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 }
 const lockFile = async (directory: string): Promise<string> => path.join(directory, (await fs.readdir(directory)).find(name => name.endsWith('.lock'))!);
+
+/** Inject an OS open error only for the install lock; leave the takeover mutex and all other I/O real. */
+function failLockOpen(context: TestContext, code: string, count: number): { attempts(): number; error: NodeJS.ErrnoException } {
+	const error = Object.assign(new Error('injected lock open failure'), { code });
+	const original = fsDefault.open;
+	let attempts = 0;
+	const mocked = context.mock.method(fsDefault, 'open', async (...args: Parameters<typeof fs.open>) => {
+		if (typeof args[0] === 'string' && args[0].endsWith('.lock') && args[1] === 'wx' && ++attempts <= count) { throw error; }
+		return original(...args);
+	});
+	syncBuiltinESMExports();
+	context.after(() => { mocked.mock.restore(); syncBuiltinESMExports(); });
+	return { attempts: () => attempts, error };
+}
 
 /** Starts a real process that holds the lock; resolves once it said so. */
 function holder(folder: string, directory: string, heartbeatMs: number, staleMs: number): Promise<{ child: ChildProcessWithoutNullStreams; first: string; done: Promise<number | null> }> {
@@ -105,5 +120,32 @@ test('twenty contenders racing for one stale lock produce exactly one owner', as
 		const held = await Promise.all(winners.map(lock => lock!.held()));
 		await Promise.all(winners.map(lock => lock!.release()));
 		assert.deepEqual([held.filter(Boolean).length], [1]);
+	});
+});
+
+test('Windows delete-pending open failures are retried before acquiring a real lock', { skip: process.platform !== 'win32' }, async context => {
+	const injected = failLockOpen(context, 'EPERM', 3);
+	await withDirectory(async directory => {
+		const lock = await acquireInstallLock('/p', { directory });
+		try { assert.deepEqual({ attempts: injected.attempts(), held: await lock?.held() }, { attempts: 4, held: true }); }
+		finally { await lock?.release(); }
+		assert.deepEqual(await fs.readdir(directory), []);
+	});
+});
+
+test('a persistent Windows open denial is bounded and preserves the original error', { skip: process.platform !== 'win32' }, async context => {
+	const injected = failLockOpen(context, 'EPERM', Infinity);
+	await withDirectory(async directory => {
+		await assert.rejects(acquireInstallLock('/p', { directory }), error => error === injected.error);
+		assert.ok(injected.attempts() > 1 && injected.attempts() < 100);
+		assert.deepEqual(await fs.readdir(directory), []);
+	});
+});
+
+test('other open errors are not retried or converted into a successful lock', async context => {
+	const injected = failLockOpen(context, 'EACCES', Infinity);
+	await withDirectory(async directory => {
+		await assert.rejects(acquireInstallLock('/p', { directory }), error => error === injected.error);
+		assert.deepEqual({ attempts: injected.attempts(), files: await fs.readdir(directory) }, { attempts: 1, files: [] });
 	});
 });
