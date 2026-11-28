@@ -65,7 +65,7 @@ export interface Harness {
 /** Windows names the variable "Path" in PowerShell and "PATH" in Git Bash; writing a second spelling would leave the original first. */
 export const pathKey = Object.keys(process.env).find(key => key.toLowerCase() === 'path') ?? 'PATH';
 
-export async function harness(provider: Provider, extraEnv: Record<string, string> = {}, fake = true): Promise<Harness> {
+export async function harness(provider: Provider, extraEnv: Record<string, string> = {}, fake = true, claudeInitializationTimeoutMs?: number): Promise<Harness> {
 	const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-runtime-')));
 	const root = path.join(base, 'project'), home = path.join(base, 'home'), state = path.join(base, 'state'), bin = path.join(base, 'bin');
 	await Promise.all([fs.mkdir(root), fs.mkdir(home), fs.mkdir(state)]);
@@ -139,7 +139,7 @@ export async function harness(provider: Provider, extraEnv: Record<string, strin
 	const self: Harness = {
 		extraMcp: {}, provider, root, state, identity, store, cards, mediated, asked, user, base, home,
 		manager() {
-			const manager = new AgentSessionManager(store, [new ClaudeAdapter(), new CodexAdapter()], services, { retryDelayMs: 50 });
+			const manager = new AgentSessionManager(store, [new ClaudeAdapter(claudeInitializationTimeoutMs), new CodexAdapter()], services, { retryDelayMs: 50 });
 			managers.push(manager);
 			return manager;
 		},
