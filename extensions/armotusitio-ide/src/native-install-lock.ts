@@ -54,13 +54,20 @@ export async function acquireInstallLock(folder: string, options: InstallLockOpt
 	const file = path.join(options.directory ?? os.tmpdir(), 'ats-install-' + key + '.lock');
 	const owner = crypto.randomUUID();
 	const create = async (): Promise<boolean> => {
-		try {
-			const handle = await fs.open(file, 'wx');
+		for (let attempt = 0; ; attempt++) {
+			let handle: fs.FileHandle;
+			try { handle = await fs.open(file, 'wx'); }
+			catch (error) {
+				const code = (error as NodeJS.ErrnoException).code;
+				if (code === 'EEXIST') { return false; }
+				// Windows reports an exclusively opened lock that is still being deleted as EPERM. Wait without
+				// removing anything or claiming ownership; a persistent permission error must still reach the caller.
+				if (process.platform !== 'win32' || code !== 'EPERM' || attempt >= MAX_ATTEMPTS) { throw error; }
+				await new Promise(resolve => setTimeout(resolve, 15));
+				continue;
+			}
 			try { await handle.writeFile(JSON.stringify({ owner, pid: process.pid } satisfies LockRecord)); } finally { await handle.close(); }
 			return true;
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'EEXIST') { return false; }
-			throw error;
 		}
 	};
 	const isStale = async (): Promise<boolean> => {
