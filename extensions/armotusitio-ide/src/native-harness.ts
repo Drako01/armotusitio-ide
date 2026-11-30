@@ -33,6 +33,22 @@ const ENV_KEYS = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'WINDIR', 'HOME', 'US
 function assertId(id: string): void { if (typeof id !== 'string' || !ID.test(id)) { throw Error('HARNESS_INVALID_ID'); } }
 export function nativePlanRevision(plan: Plan): string { return createHash('sha256').update(JSON.stringify(plan)).digest('hex'); }
 export function approvalDigest(plan: Plan, project: string, configuration?: string): string { return createHash('sha256').update(JSON.stringify(configuration === undefined ? [nativePlanRevision(plan), project] : [nativePlanRevision(plan), project, configuration])).digest('hex'); }
+/** The same plan with the named gates first, others in plan order: a repair learns soonest whether its fix worked. Dependencies still run first. */
+export function prioritizeGates(plan: Plan, first: readonly string[]): Plan {
+	const wanted = new Set(first);
+	return { ...plan, gates: [...plan.gates.filter(gate => wanted.has(gate.id)), ...plan.gates.filter(gate => !wanted.has(gate.id))] };
+}
+/**
+ * Gates a change can affect (audit R3): every project-wide gate, and each subproject gate whose folder holds a changed file.
+ * Used to order a verification, never to skip one: a change in a shared library can break a subproject it did not touch.
+ */
+export function impactedGates(plan: Plan, changed: readonly string[]): string[] {
+	const files = changed.map(file => file.replace(/\\/g, '/'));
+	return plan.gates.filter(gate => {
+		const folder = (gate.cwd ?? '.').replace(/\\/g, '/').replace(/^\.(?:\/|$)/, '').replace(/\/+$/, '');
+		return !folder || files.some(file => file === folder || file.startsWith(folder + '/'));
+	}).map(gate => gate.id);
+}
 export function validateNativePlan(plan: Plan): void {
 	if (!plan || plan.schemaVersion !== 1 || !Array.isArray(plan.gates) || plan.gates.length === 0 || plan.gates.length > 64) { throw Error('HARNESS_PLAN_SCHEMA'); }
 	if (plan.inputs !== undefined && (!Array.isArray(plan.inputs) || plan.inputs.length > 64 || new Set(plan.inputs).size !== plan.inputs.length || !plan.inputs.every(input => typeof input === 'string' && input.length <= 4096 && input.length > 0 && !input.includes('\0') && !input.includes('\\') && !path.isAbsolute(input) && !input.split('/').some(part => !part || part === '.' || part === '..')))) { throw Error('HARNESS_EVIDENCE_INPUTS'); }
@@ -231,7 +247,7 @@ export class NativeHarness {
 		const gates = last.results.filter(result => result.status === 'passed').map(result => result.id);
 		return gates.length ? { attemptId: last.id, gates } : null;
 	}
-	async execute(id: string, approved: string, trust: () => boolean, signal?: AbortSignal, borrowedFence?: SharedExecutionFence, options: { resume?: boolean } = {}): Promise<Task> {
+	async execute(id: string, approved: string, trust: () => boolean, signal?: AbortSignal, borrowedFence?: SharedExecutionFence, options: { resume?: boolean; onProgress?: (results: Task['attempts'][number]['results']) => void } = {}): Promise<Task> {
 		if (!trust()) { throw Error('HARNESS_UNTRUSTED_WORKSPACE'); }
 		if ((await inspectHarnessAuthority(this.project)).engine === 'project') { throw Error('HARNESS_PROJECT_AUTHORITY'); }
 		const task = await this.get(id); const root = await this.root();
@@ -277,6 +293,7 @@ export class NativeHarness {
 				for (const result of previous?.results.filter(item => checkpoint?.gates.includes(item.id)) || []) {
 					attempt.results.push({ ...result, reusedFrom: previous!.id }); completed.add(result.id);
 				}
+				if (completed.size) { options.onProgress?.(attempt.results); }
 				// A bounded wave runs only independent gates. Preserve the plan order in persisted evidence.
 				// The first failed/cancelled wave stops the DAG; no dependent gate is started.
 				while (completed.size < task.plan.gates.length) {
@@ -298,6 +315,8 @@ export class NativeHarness {
 					const results = settled.flatMap(result => result.status === 'fulfilled' ? [result.value] : []);
 					for (const result of results) { attempt.results.push(result); completed.add(result.id); }
 					await writeAtomic(this.file(id), task);
+					// Progress is reported once a wave is persisted, so a reader never sees results the ledger lacks.
+					options.onProgress?.(attempt.results);
 					if (results.some(r => r.status !== 'passed')) {
 						attempt.status = results.some(r => r.status === 'cancelled') || controller.signal.aborted ? 'cancelled' : 'failed';
 						break;

@@ -11,7 +11,7 @@ import { cardSurfaces, surfaceDetail } from './native-exec-surfaces.ts';
 import { requestApproval } from './native-approval.ts';
 import { parseTransportSetting } from './native-agent-transport.ts';
 import { addUserRule } from './native-permissions.ts';
-import { nativePlanRevision, type Plan } from './native-harness.ts';
+import { impactedGates, nativePlanRevision, prioritizeGates, type Plan } from './native-harness.ts';
 import type { ChatImplementOutcome, ChatRuntime } from './native-chat-session.ts';
 import { harnessErrorCode, promptBudget, type GateSummary } from './native-chat.ts';
 import { gateKind, type EvidenceEntry, type GateFailure } from './native-task-evidence.ts';
@@ -151,7 +151,7 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 					return await discardRunChanges(root, diff, new Map(Object.entries(diff.after ?? {})));
 				} finally { await lease?.release().catch(() => undefined); await fence.release(); }
 			},
-			async implement({ provider, instruction, plan, verificationRevision, resumeSession, transport }, hooks, signal) {
+			async implement({ provider, instruction, plan, verificationRevision, resumeSession, transport, failedFirst }, hooks, signal) {
 				const root = await rootOf();
 				if (signal.aborted) { throw Error('HARNESS_CANCELLED_BEFORE_START'); }
 				const directory = await skillDirectory();
@@ -195,7 +195,7 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 					beforeLaunch: async () => { before = await captureWorkingTree(root); await toolCheckpoints.begin(); },
 					afterOutcome: async (outcome, fence) => {
 						// Finalize tool-attributed records while the shared writer fence is held.
-						await toolCheckpoints.finish().catch(() => { void vscode.window.showWarningMessage('No se pudo persistir un checkpoint granular; la reversi\u00f3n por corrida sigue disponible.'); });
+						await toolCheckpoints.finish().catch(() => { void vscode.window.showWarningMessage(vscode.l10n.t('No se pudo persistir un checkpoint granular; la reversi\u00f3n por corrida sigue disponible.')); });
 						// Measured before verification, so build output of the gates is never attributed to the writer.
 						if (before) { diff = diffWorkingTree(before, await captureWorkingTree(root)); diff = { ...diff, after: await fingerprintFiles(root, diff.files) }; }
 						if (outcome.status !== 'passed' && verification) {
@@ -230,19 +230,19 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 							for (const check of checks) { await check.accept(); }
 						}
 						hooks.stage('verifying');
-						let poll: ReturnType<typeof setInterval> | undefined;
 						// Every verification failure, including setup, keeps the agent report and is recorded as failed.
 						try {
 							const engine = engineFor(root);
-							const task = await engine.create('Chat: ' + plan.title.slice(0, 280), verification);
+							// Failed gates first (a repair), then the gates the change can affect, then the rest: a breakage shows up soonest and the
+							// engine stops at the first failed wave. Every gate still runs before a pass; the card and evidence keep the reviewed order.
+							const impacted = diff.available ? impactedGates(verification, diff.files.map(file => file.path)) : [];
+							const ordered = prioritizeGates(prioritizeGates(verification, impacted), failedFirst ?? []);
+							const task = await engine.create('Chat: ' + plan.title.slice(0, 280), ordered);
 							executions.running.set(folder.uri.toString(), { engine, taskId: task.id }); controller.refresh();
-							poll = setInterval(() => {
-								void engine.get(task.id).then(current => {
-									const results = current.attempts.at(-1)?.results ?? [];
-									hooks.gates(verification.gates.map(gate => ({ id: gate.id, status: results.find(result => result.id === gate.id)?.status ?? 'pending' })));
-								}, () => undefined);
-							}, 1000);
-							const finished = await engine.execute(task.id, await engine.reviewDigest(verification), () => authorized(folder), signal, fence);
+							// The engine reports each persisted wave: the card advances as gates finish, without polling the ledger.
+							const finished = await engine.execute(task.id, await engine.reviewDigest(ordered), () => authorized(folder), signal, fence, {
+								onProgress: results => hooks.gates(verification.gates.map(gate => ({ id: gate.id, status: results.find(result => result.id === gate.id)?.status ?? 'pending' })))
+							});
 							const attempt = finished.attempts.at(-1);
 							gates = verification.gates.map(gate => ({ id: gate.id, status: attempt?.results.find(result => result.id === gate.id)?.status ?? 'cancelled' }));
 							verificationStatus = attempt?.status === 'passed' ? 'passed' : attempt?.status === 'cancelled' ? 'cancelled' : 'failed';
@@ -259,7 +259,7 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 							// Keep the agent report: a verification that cannot run is reported as failed with its code.
 							verificationStatus = 'failed';
 							verificationError = harnessErrorCode(error);
-						} finally { clearInterval(poll); executions.running.delete(folder.uri.toString()); controller.refresh(); }
+						} finally { executions.running.delete(folder.uri.toString()); controller.refresh(); }
 						hooks.gates(gates);
 					}
 				}).finally(() => server?.dispose());

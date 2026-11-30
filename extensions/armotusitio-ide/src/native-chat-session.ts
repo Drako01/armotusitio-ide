@@ -95,7 +95,7 @@ export interface ChatRuntime {
 	context(): Promise<ChatProjectContext>;
 	converse(provider: NativeProvider, instruction: string, hooks: ChatRunHooks, signal: AbortSignal, transport?: TurnTransport): Promise<AgentOutcome>;
 	/** `resumeSession` continues the provider session of an earlier partial run (Claude only, structured transport). */
-	implement(request: { provider: NativeProvider; instruction: string; plan: ChatPlan; verificationRevision?: string; resumeSession?: string; transport?: TurnTransport }, hooks: ChatImplementHooks, signal: AbortSignal): Promise<ChatImplementOutcome>;
+	implement(request: { provider: NativeProvider; instruction: string; plan: ChatPlan; verificationRevision?: string; resumeSession?: string; transport?: TurnTransport; failedFirst?: readonly string[] }, hooks: ChatImplementHooks, signal: AbortSignal): Promise<ChatImplementOutcome>;
 	/** Native transport state of `provider` for this conversation; absent or `native: false` means the structured transport. */
 	transport?(provider: NativeProvider, conversationId: string): Promise<TransportState>;
 	/** Fork the native session of `conversationId` into `newConversationId` (the original stays untouched). */
@@ -1040,7 +1040,7 @@ export class HarnessChatSession {
 			};
 			// Implement, verify, classify, correct, verify again (JUN-002): bounded by MAX_CORRECTIONS, stopped by a repeated
 			// failure, and only for failures a code change can fix. The task's approvals stay valid across corrections (JUN-005).
-			type RunRequest = { instruction: string; resumeSession?: string; continued?: boolean; repair?: { attempt: number; max: number } };
+			type RunRequest = { instruction: string; resumeSession?: string; continued?: boolean; repair?: { attempt: number; max: number }; failedFirst?: readonly string[] };
 			const passedGates = new Set<string>();
 			// What the task changed, for corrections and the reviewer's diff: a file created in one run stays "added" after later edits.
 			const changes = new Map<string, RunFileChange>();
@@ -1053,7 +1053,7 @@ export class HarnessChatSession {
 					// A native writer turn continues the conversation's session; everything up to the latest message is in its input.
 					const native = !request.resumeSession && (await this.transportState(provider))?.native;
 					const transport: TurnTransport | undefined = native ? { conversationId: this.conversation.conversationId!, inputRef: this.conversation.messages.at(-1)?.id } : undefined;
-					const result = await this.runtime.implement({ provider, instruction: request.instruction, plan, verificationRevision: context.verification?.revision, ...(request.resumeSession ? { resumeSession: request.resumeSession } : {}), ...(transport ? { transport } : {}) }, hooks, controller.signal);
+					const result = await this.runtime.implement({ provider, instruction: request.instruction, plan, verificationRevision: context.verification?.revision, ...(request.failedFirst ? { failedFirst: request.failedFirst } : {}), ...(request.resumeSession ? { resumeSession: request.resumeSession } : {}), ...(transport ? { transport } : {}) }, hooks, controller.signal);
 					this.noteUsage(provider, result.agent.usage, result.agent.firstTokenMs);
 					await this.noteQuota(provider, result.agent.quota);
 					// The agent result decides first; a passing agent is only as good as its verification.
@@ -1097,7 +1097,7 @@ export class HarnessChatSession {
 					hooks.stage('repairing');
 					if (this.activity) { this.activity.steps = []; this.activity.partial = undefined; }
 					await this.persist();
-					request = { instruction: buildRepairInstruction(plan, failures, next.attempt, next.max, [...changes.keys()]), resumeSession: undefined, continued: true, repair: next };
+					request = { instruction: buildRepairInstruction(plan, failures, next.attempt, next.max, [...changes.keys()]), resumeSession: undefined, continued: true, repair: next, failedFirst: failures.map(item => item.id) };
 				}
 			};
 			await runAndRepair({ instruction, resumeSession: options.resumeSession, continued: options.continued });
