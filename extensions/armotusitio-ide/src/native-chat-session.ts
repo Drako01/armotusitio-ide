@@ -15,7 +15,7 @@ import type { DoctorCheck } from './native-machine-doctor.ts';
 import type { NativeProvider } from './native-providers.ts';
 import type { ProviderUsage } from './native-provider-output.ts';
 import { liveQuota, mergeQuota, type ProviderQuota } from './native-quota.ts';
-import { processAlive } from './native-runtime.ts';
+import { processAlive } from './native-durable-fs.ts';
 import { redactSecrets } from './native-redact.ts';
 import { absorbMessages, compactionSplit } from './native-chat-memory.ts';
 import { DecisionLog, decisionsPrompt, type Decision } from './native-decisions.ts';
@@ -426,6 +426,14 @@ export class HarnessChatSession {
 		const messageId = message.id;
 		if (this.activity) { return { messageId, discardable: false, reason: this.t('Hay una tarea en curso: esper\u00e1 a que termine o detenela.') }; }
 		if (message.run.discarded) { return { messageId, discardable: false, reason: this.t('Los cambios de la \u00faltima ejecuci\u00f3n ya se descartaron.') }; }
+		if (diff && !diff.available && diff.unavailable) {
+			const why: Record<NonNullable<typeof diff.unavailable>, string> = {
+				'no-repository': this.t('El proyecto no es un repositorio git: el IDE no pudo medir los cambios para deshacerlos.'),
+				'git-failed': this.t('Git no respondi\u00f3 al medir los cambios de la ejecuci\u00f3n, as\u00ed que no se pueden deshacer desde el chat. Revis\u00e1 el estado con git status.'),
+				'too-many-files': this.t('La ejecuci\u00f3n toc\u00f3 demasiados archivos para medirlos uno por uno: revis\u00e1 y deshac\u00e9 los cambios con git.')
+			};
+			return { messageId, discardable: false, reason: why[diff.unavailable] };
+		}
 		if (!diff?.available || diff.count === 0) { return { messageId, discardable: false, reason: this.t('La \u00faltima ejecuci\u00f3n no dej\u00f3 cambios medibles para deshacer.') }; }
 		if (!this.context?.writer || !this.runtime.discard) { return { messageId, discardable: false, reason: this.t('Este proyecto no puede escribir ahora, as\u00ed que tampoco deshacer desde el chat.') }; }
 		return { messageId, discardable: true };

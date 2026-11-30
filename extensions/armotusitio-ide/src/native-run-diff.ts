@@ -24,6 +24,8 @@ export interface RunFileChange {
 export interface RunDiffSummary {
 	/** False when the project is not a git repository or its state could not be read: nothing is claimed. */
 	available: boolean;
+	/** Why `available` is false, when the capture knew. */
+	unavailable?: SnapshotUnavailable;
 	files: RunFileChange[];
 	/** Total changed files, including those beyond the listed ones. */
 	count: number;
@@ -31,8 +33,11 @@ export interface RunDiffSummary {
 	after?: Record<string, string>;
 }
 /** Uncommitted state of the working tree: project-relative path to a content fingerprint. */
+/** Why a working tree could not be captured, so undo can say it instead of silently disappearing (audit P14). */
+export type SnapshotUnavailable = 'no-repository' | 'git-failed' | 'too-many-files';
 export interface WorkingTreeSnapshot {
 	source: 'git' | 'none';
+	unavailable?: SnapshotUnavailable;
 	entries: Map<string, string>;
 	untracked: Set<string>;
 }
@@ -55,13 +60,13 @@ async function fingerprint(file: string): Promise<string> {
  * repository, status paths would be relative to that repository and would include unrelated work.
  */
 export async function captureWorkingTree(root: string): Promise<WorkingTreeSnapshot> {
-	const empty: WorkingTreeSnapshot = { source: 'none', entries: new Map(), untracked: new Set() };
-	if (!await fs.lstat(path.join(root, '.git')).then(() => true, () => false)) { return empty; }
+	const empty = (unavailable: SnapshotUnavailable): WorkingTreeSnapshot => ({ source: 'none', unavailable, entries: new Map(), untracked: new Set() });
+	if (!await fs.lstat(path.join(root, '.git')).then(() => true, () => false)) { return empty('no-repository'); }
 	let raw: Buffer;
 	try { raw = await gitOutput(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames']); }
-	catch { return empty; }
+	catch { return empty('git-failed'); }
 	const records = raw.toString('utf8').split('\0').filter(Boolean);
-	if (records.length > MAX_ENTRIES) { return empty; }
+	if (records.length > MAX_ENTRIES) { return empty('too-many-files'); }
 	const snapshot: WorkingTreeSnapshot = { source: 'git', entries: new Map(), untracked: new Set() };
 	for (const record of records) {
 		const file = record.slice(3);
@@ -74,7 +79,10 @@ export async function captureWorkingTree(root: string): Promise<WorkingTreeSnaps
 
 /** What changed between two snapshots. A file the run reverted to its committed content counts as modified. */
 export function diffWorkingTree(before: WorkingTreeSnapshot, after: WorkingTreeSnapshot): RunDiffSummary {
-	if (before.source !== 'git' || after.source !== 'git') { return { available: false, files: [], count: 0 }; }
+	if (before.source !== 'git' || after.source !== 'git') {
+		const unavailable = before.unavailable ?? after.unavailable;
+		return { available: false, files: [], count: 0, ...(unavailable ? { unavailable } : {}) };
+	}
 	const changed: RunFileChange[] = [];
 	for (const file of new Set([...before.entries.keys(), ...after.entries.keys()])) {
 		const previous = before.entries.get(file), current = after.entries.get(file);

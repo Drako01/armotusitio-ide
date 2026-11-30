@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /** Provider-specific accounting from structured output; no estimated tokens fabricated from text. */
+import { isThrottled } from './runtime/provider-errors.ts';
 import { asObject as object } from './native-json.ts';
 import { codexChildActivity, type CodexChildActivity } from './native-codex-subagents.ts';
 import type { NativeProvider } from './native-providers.ts';
@@ -45,14 +46,13 @@ const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 export function validSessionId(value: unknown): value is string {
 	return typeof value === 'string' && SESSION_ID.test(value);
 }
-const THROTTLED = /rate[ _-]?limit|too many requests|usage limit|quota exceeded|requires usage credits|\b429\b/i;
 /** Recognize throttling from structured error fields only, never from successful answers. */
 function throttled(event: Record<string, unknown> | undefined): boolean {
 	if (!event) { return false; }
 	const nested = object(event.error);
 	return [event.api_error_status, event.status, event.status_code, nested?.status, nested?.code].includes(429) ||
 		[event.message, event.result, event.subtype, nested?.message, nested?.type, nested?.code]
-			.some(text => typeof text === 'string' && THROTTLED.test(text.slice(0, 4096)));
+			.some(text => typeof text === 'string' && isThrottled(text));
 }
 function amount(value: unknown): number | undefined {
 	return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : undefined;

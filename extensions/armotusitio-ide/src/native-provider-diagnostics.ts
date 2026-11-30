@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /** CLI diagnostics only. Never logs in, invokes a model, or assumes compatibility from version output. */
+import { isUnauthenticated } from './runtime/provider-errors.ts';
 import { spawn } from 'node:child_process';
 import { resolveNativeCommand } from './native-runtime.ts';
 import type { NativeProvider } from './native-providers.ts';
@@ -58,7 +59,7 @@ export function parseLocalAuthStatus(provider: NativeProvider, stdout: string, e
 		} catch { /* Unknown output from older CLI versions. */ }
 		return 'unknown';
 	}
-	if (/not logged in|not authenticated/i.test(stdout)) { return 'unauthenticated'; }
+	if (isUnauthenticated(stdout)) { return 'unauthenticated'; }
 	if (exitCode === 0 && /logged in using|logged in with/i.test(stdout)) { return 'authenticated'; }
 	return 'unknown';
 }

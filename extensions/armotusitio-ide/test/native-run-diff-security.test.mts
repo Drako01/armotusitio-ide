@@ -46,3 +46,11 @@ test('untrusted report paths never restore files outside the project', async () 
 		assert.deepEqual(report.skipped, ['../outside.txt']);
 	} finally { await fs.rm(root, { recursive: true, force: true }); }
 });
+
+test('a run diff that cannot be measured says why instead of silently hiding undo (audit P14)', async () => {
+	const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-no-repo-'));
+	try {
+		const snapshot = await captureWorkingTree(folder);
+		assert.deepStrictEqual(diffWorkingTree(snapshot, snapshot), { available: false, files: [], count: 0, unavailable: 'no-repository' });
+	} finally { await fs.rm(folder, { recursive: true, force: true }); }
+});
