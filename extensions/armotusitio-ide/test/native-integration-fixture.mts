@@ -7,6 +7,8 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { registerNativeHarness } from '../src/native-integration.ts';
+import type { Host } from '../src/native-harness-services.ts';
+import { fakeVsCode } from './fake-vscode.mts';
 
 /** VS Code reports `Uri.fsPath` with a lower-case drive letter on Windows; tests must use the same shape. */
 export function vscodeFsPath(value: string): string {
@@ -21,12 +23,13 @@ export async function fixture() {
 	const documents: Array<{ content: string }> = [];
 	const notices: string[] = [];
 	const state = new Map();
-	const context = { subscriptions: [], globalStorageUri: { fsPath: vscodeFsPath(path.join(directory, 'private')) }, globalState: { get: key => state.get(key), update: async (key, value) => { state.set(key, value); } } };
-	const vscode = {
+	const subscriptions: { dispose(): void }[] = [];
+	const context = { subscriptions, globalStorageUri: { fsPath: vscodeFsPath(path.join(directory, 'private')) }, globalState: { get: (key: string) => state.get(key), update: async (key: string, value: unknown) => { state.set(key, value); } } };
+	const vscode = fakeVsCode({
 		l10n: { t: (text: string, ...args: string[]) => text.replace(/\{(\d+)\}/g, (_, index) => args[index]) },
 		commands: { registerCommand: (id, command) => { commands.set(id, command); return { dispose() { } }; } },
 		workspace: {
-			isTrusted: true, getConfiguration: () => ({ get: (_, fallback) => fallback }),
+			isTrusted: true, getConfiguration: () => ({ get: (_: string, fallback: unknown) => fallback }),
 			workspaceFolders: roots.map(root => ({ name: path.basename(root), uri: { fsPath: root, toString: () => root } })),
 			openTextDocument: async document => { documents.push(document); return document; }
 		},
@@ -35,8 +38,10 @@ export async function fixture() {
 			showWarningMessage: async (_, __, action) => action,
 			showInformationMessage: async message => { notices.push(message); }, showErrorMessage: async message => { notices.push(message); }
 		}
-	};
-	const controller = { refresh() { }, nativeProjects: async () => [] };
+	});
+	const controller: Host = { refresh() { }, nativeProjects: async () => [] };
 	registerNativeHarness(context, vscode, controller);
-	return { roots, vscode, documents, notices, controller, invoke: (command: string, root: string) => commands.get('atsHarness.' + command)(root), cleanup: async () => { for (const disposable of context.subscriptions) { disposable.dispose(); } await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } };
+	// Tests replace members of the fake on purpose, so they receive it loosely typed.
+	const host: Host = vscode;
+	return { roots, vscode: host, documents, notices, controller, invoke: (command: string, root: string) => commands.get('atsHarness.' + command)(root), cleanup: async () => { for (const disposable of context.subscriptions) { disposable.dispose(); } await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); } };
 }

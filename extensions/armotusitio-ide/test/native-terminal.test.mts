@@ -40,14 +40,14 @@ test('a command waiting at a prompt is stopped with the prompt text, and a quiet
 	});
 });
 
-test('the runner tells the agent what to do next when a command stopped at a prompt', async () => {
+test('the runner tells the agent what to do next when a command stopped at a prompt', { timeout: 60000 }, async () => {
 	await withProject(async ({ root, config }) => {
 		await fs.writeFile(path.join(root, 'ask.cjs'), 'process.stdout.write("Project name: "); setTimeout(() => {}, 30000);');
 		const withTool = await handleRun({ ...config, terminal: true }, { command: 'node', args: ['ask.cjs'] }, 1, { permissions: permissionsOf('allow'), promptIdleMs: 200 });
 		const without = await handleRun({ ...config, terminal: false }, { command: 'node', args: ['ask.cjs'] }, 2, { permissions: permissionsOf('allow'), promptIdleMs: 200 });
 		assert.deepEqual({ first: withTool.text.split('\n')[0].startsWith('stopped: waiting for input'), tool: withTool.text.includes('run_in_terminal'), other: without.text.includes('own terminal') && !without.text.includes('run_in_terminal') }, { first: true, tool: true, other: true });
 	});
-}, { timeout: 60000 });
+});
 
 test('with a person attached the prompt is theirs: typed lines reach the command and its output comes back', async () => {
 	await withProject(async ({ root, config }) => {
@@ -65,7 +65,7 @@ test('with a person attached the prompt is theirs: typed lines reach the command
 test('run_in_terminal applies the same policy and approval as run before anything is opened', async () => {
 	await withProject(async ({ root, config }) => {
 		const started: string[] = [];
-		const terminal = async (request: { command: string; args: string[]; cwd: string }): Promise<CommandResult> => { started.push([request.command, ...request.args].join(' ')); return { exitCode: 0, timedOut: false, cancelled: false, durationMs: 5, output: 'answered', truncated: false, logFile: '' }; };
+		const terminal = async (request: { command: string; args: string[]; cwd: string }): Promise<CommandResult> => { started.push([request.command, ...request.args].join(' ')); return { exitCode: 0, timedOut: false, cancelled: false, durationMs: 5, output: 'answered', truncated: false, logFile: '', isolation: 'none' }; };
 		const asked: ApprovalDraft[] = [];
 		const denied = await handleRun(config, { command: 'node', args: ['setup.cjs'] }, 1, { permissions: permissionsOf('ask'), ask: async request => { asked.push(request); return 'deny'; }, terminal }, 'terminal');
 		const noUi = await handleRun(config, { command: 'node', args: ['setup.cjs'] }, 2, { permissions: permissionsOf('ask'), terminal }, 'terminal');

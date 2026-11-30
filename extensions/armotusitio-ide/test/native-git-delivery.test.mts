@@ -10,22 +10,25 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { GIT_TOOLS, endsGitDelivery, handleGitTool, repoFingerprint, type GitToolsContext } from '../src/native-git-tools.ts';
-import { parseApprovalDraft, type ApprovalDraft } from '../src/native-approval.ts';
+import { parseApprovalDraft, type ApprovalAsk } from '../src/native-approval.ts';
 import { projectPermissionsDigest } from '../src/native-run-integrity.ts';
 import { openToolChannel } from '../src/native-tool-server.ts';
 import { startRunner } from './native-runner-process.mts';
 import type { RunnerConfig } from '../src/ats-runner.ts';
 import type { PermissionDecision } from '../src/native-permissions-types.ts';
 
+/** What the git tools pass to `ask`: the card plus the structured subject. */
+type AskedApproval = Parameters<ApprovalAsk>[0];
+
 const git = (cwd: string, ...args: string[]): string =>
 	execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
-const outcome = (output: string) => ({ exitCode: 0, timedOut: false, cancelled: false, durationMs: 1, output, truncated: false, logFile: 'fixture.log' });
+const outcome = (output: string) => ({ exitCode: 0, timedOut: false, cancelled: false, durationMs: 1, output, truncated: false, logFile: 'fixture.log', isolation: 'none' as const });
 
 async function fixture(work: (state: {
 	root: string;
 	base: string;
 	context: GitToolsContext;
-	asked: ApprovalDraft[];
+	asked: AskedApproval[];
 	set: (decision: PermissionDecision, answer?: 'once' | 'deny') => void;
 }) => Promise<void>): Promise<void> {
 	const base = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-pr-delivery-')));
@@ -41,7 +44,7 @@ async function fixture(work: (state: {
 		git(root, 'commit', '-qm', 'seed');
 		git(root, 'switch', '-qc', 'feat/work');
 		let decision: PermissionDecision = 'ask', answer: 'once' | 'deny' = 'once';
-		const asked: ApprovalDraft[] = [];
+		const asked: AskedApproval[] = [];
 		const context: GitToolsContext = {
 			root,
 			env: {

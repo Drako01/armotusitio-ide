@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import type { Host } from '../src/native-harness-services.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -34,7 +35,7 @@ test('durable provider quota rejects over-budget concurrent readers before CLI l
 			const other = await reserveProviderInvocation(storage, 'claude', fence, 1, now);
 			assert.deepEqual(other, { used: 1, remaining: 0 });
 			const stored = JSON.parse(await fs.readFile(path.join(storage, 'provider-invocations.json'), 'utf8'));
-			assert.deepEqual(stored.entries.map(entry => entry.provider), ['codex', 'claude']);
+			assert.deepEqual(stored.entries.map((entry: Host) => entry.provider), ['codex', 'claude']);
 			const status = await readProviderInvocationQuota(storage, 1, now);
 			assert.deepEqual(status.providers, {
 				codex: { used: 1, remaining: 0 }, claude: { used: 1, remaining: 0 }

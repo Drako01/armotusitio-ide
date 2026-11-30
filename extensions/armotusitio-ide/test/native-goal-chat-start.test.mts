@@ -9,6 +9,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { registerGoalIntegration, type GoalIntegrationDeps } from '../src/native-goal-integration.ts';
+import { fakeVsCode } from './fake-vscode.mts';
 
 /** The editor host the integration touches, with no UI: every prompt is a failure of the test. */
 function host(root: string, mcp: { enabled(): boolean; client: { tools(): Promise<unknown[]>; call(name: string, args: unknown): Promise<unknown> } }) {
@@ -27,9 +28,9 @@ function host(root: string, mcp: { enabled(): boolean; client: { tools(): Promis
 	};
 	const context = { subscriptions: [] as Array<{ dispose(): void }>, globalStorageUri: { fsPath: path.join(root, '.storage') } };
 	const deps: GoalIntegrationDeps = {
-		context, vscode, controller: { mcp }, metricsDirectory: () => path.join(root, '.storage', 'metrics'), ensureTrust: () => true, showError: () => undefined,
-		commandExtras: () => [], providerCallsPer24h: () => 0, resultCache: async () => ({ get: async () => undefined, set: async () => undefined }),
-		environmentTemplates: async () => [], systemExec: async () => ({ exitCode: 0, output: '' }), doctorFor: async () => [], servicePreflight: async () => true,
+		context, vscode: fakeVsCode(vscode), controller: { mcp }, metricsDirectory: () => path.join(root, '.storage', 'metrics'), ensureTrust: () => true, showError: () => undefined,
+		commandExtras: () => [], providerCallsPer24h: () => 0, resultCache: async () => ({ get: async () => undefined, set: async () => undefined, backend: 'disk', describe: () => '' }),
+		environmentTemplates: async () => [], systemExec: async () => ({ code: 0, output: '' }), doctorFor: async () => [], servicePreflight: async () => true,
 		launchAgent: async () => { throw Error('HARNESS_TEST_NO_AGENT'); },
 		deliveryGitTool: () => async () => ({ isError: true, text: 'DENIED: test' }),
 		execSurfaceGuard: () => ({ check: async () => undefined })

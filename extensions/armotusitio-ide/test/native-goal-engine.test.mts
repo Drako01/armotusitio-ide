@@ -149,7 +149,7 @@ test('replaying a journal with duplicated, reordered or torn records stays consi
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-journal-'));
 	try {
 		const at = '2026-01-01T00:00:00.000Z';
-		const charter = { type: 'charter' as const, at, charter: defaultCharter('objective') };
+		const charter = { type: 'charter' as const, at, charter: defaultCharter('objective', 'codex', undefined) };
 		const start = { type: 'step-start' as const, at, index: 1, title: 'one' };
 		const end = { type: 'step-end' as const, at, index: 1, status: 'done' as const };
 		const question = { type: 'question' as const, at, id: 'q1', text: 'which?' };
