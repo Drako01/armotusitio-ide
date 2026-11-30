@@ -63,8 +63,9 @@ jobs:
         run: npm run compile --prefix extensions/armotusitio-ide
       - name: Verify packaged extension and PDF worker
         run: npm run check:native-package --prefix extensions/armotusitio-ide
-      - name: Contract tests
-        run: npm test --prefix extensions/armotusitio-ide
+      # The same suite with line, branch and function coverage floors of src/ (audit P20).
+      - name: Contract tests with coverage
+        run: npm run test:coverage --prefix extensions/armotusitio-ide
       - name: Release tooling tests
         run: node --test scripts/ats-package-msix.test.mts scripts/ats-authenticode.test.mts scripts/ats-release-ci.test.mts scripts/ats-ci-changes.test.mts scripts/ats-linux-build-script.test.mts
   # The extension runs on Windows, and Windows-only failures (the "Path" spelling of PowerShell, 8.3 temp folders, folders still held by

@@ -287,7 +287,7 @@ Comandos:
 - `/permisos` lista los permisos temporales y `/permisos temporales quitar [REGLA]` los revoca.
 - `/bifurcar` continúa en una copia de la sesión del proveedor.
 
-Cambiar de proveedor crea una sesión nueva que recibe el historial como contexto. Si la versión instalada no es compatible, el chat usa el canal estructurado y te avisa. Arquitectura y evidencia: `docs/R8_ARCHITECTURE.md` y `docs/R8_TEST_EVIDENCE.md`.
+Cambiar de proveedor crea una sesión nueva que recibe el historial como contexto. Si la versión instalada no es compatible, el chat usa el canal estructurado y te avisa. Referencia vigente del Chat Harness (arquitectura, seguridad, aislamiento de comandos y controles de calidad): `docs/CHAT_HARNESS.md`. Historial de r8: `docs/R8_ARCHITECTURE.md` y `docs/R8_TEST_EVIDENCE.md`.
 
 ## Chat Harness: modos, permisos y comandos
 
