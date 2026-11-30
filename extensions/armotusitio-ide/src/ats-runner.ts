@@ -10,7 +10,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
-import { createCommandPolicy, denialText, type CommandPolicyConfig } from './native-command-policy.ts';
+import { createCommandPolicy, denialText, type CommandPolicyConfig, needsNetwork } from './native-command-policy.ts';
 import { JobTable, MAX_RUNNING_JOBS, type JobSnapshot } from './native-jobs.ts';
 import { runCommand, DEFAULT_COMMAND_TIMEOUT_SEC, MAX_COMMAND_TIMEOUT_SEC, type CommandResult } from './native-command-runner.ts';
 import { callToolChannel } from './native-tool-server.ts';
@@ -34,6 +34,7 @@ import { MCP_TOOL_PREFIX, type WorkMcpTool } from './native-mcp-bridge.ts';
 import { USER_MCP_TOOL_PREFIX } from './native-user-mcp.ts';
 import { DELEGATE_TOOL } from './native-agent-delegation.ts';
 import { cardSurfaces, createExecSurfaceGuard, surfaceDetail, type ExecSurfaceGuard } from './native-exec-surfaces.ts';
+import { createCommandSandbox, hostSandboxEngines, type CommandSandbox, type CommandSandboxMode } from './native-command-sandbox.ts';
 
 export interface RunnerConfig {
 	schemaVersion: 1;
@@ -75,11 +76,21 @@ export interface RunnerConfig {
 	protectedBranches?: string[];
 	/** The user's accepted executable surfaces (audit P02), in the IDE's storage; commands with a changed definition ask. */
 	execSurfacesFile?: string;
+	/** OS containment of `run` commands (audit P01, `atsHarness.commandSandbox`); absent means `off`. */
+	commandSandbox?: CommandSandboxMode;
 }
 
 /** The shared executable-surface guard of this run: the project root plus each detected subproject. */
 const surfaceGuardOf = (config: RunnerConfig): ExecSurfaceGuard | undefined => config.execSurfacesFile
 	? createExecSurfaceGuard(config.root, config.policy.subprojects.map(project => project.path), config.execSurfacesFile) : undefined;
+
+/** One containment per runner process: the engine is probed once, then every `run` uses it. */
+const sandboxes = new WeakMap<RunnerConfig, CommandSandbox>();
+function sandboxOf(config: RunnerConfig): CommandSandbox {
+	let sandbox = sandboxes.get(config);
+	if (!sandbox) { sandbox = createCommandSandbox(config.commandSandbox ?? 'off', hostSandboxEngines(process.platform, config.env)); sandboxes.set(config, sandbox); }
+	return sandbox;
+}
 
 /** Seams for tests; in production the permissions come from the files and approvals from the channel. */
 export interface RunnerDeps { permissions?: PermissionSet; ask?: ApprovalAsk; question?: ApproveContext['question']; terminal?: TerminalRunner; jobs?: JobTable; repairs?: RepairTable; /** Silence before a prompt stops a command; for tests. */ promptIdleMs?: number }
@@ -98,9 +109,11 @@ const TERMINAL_GRACE_MS = 15_000;
 /** The extension owns the terminal, so the command goes there through the run's channel; a person may take a while to answer. */
 const terminalViaChannel = (config: RunnerConfig): TerminalRunner => async request => {
 	if (!config.channel) { throw Error('HARNESS_TOOL'); }
+	// The visible terminal is the user's own shell, outside any containment: `required` never uses it.
+	if (config.commandSandbox === 'required') { throw Error('HARNESS_COMMAND_SANDBOX_UNAVAILABLE'); }
 	const value = await callToolChannel(config.channel.address, config.channel.token, 'terminal', request, (request.timeoutSec ?? DEFAULT_COMMAND_TIMEOUT_SEC) * 1000 + TERMINAL_GRACE_MS);
 	if (!value || typeof value !== 'object' || typeof Reflect.get(value, 'output') !== 'string') { throw Error('HARNESS_COMMAND_FAILED'); }
-	return value as CommandResult;
+	return { ...value as CommandResult, isolation: 'none' };
 };
 
 const loadRunnerPermissions = (config: RunnerConfig, deps: RunnerDeps): Promise<PermissionSet> =>
@@ -227,7 +240,7 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 	}
 	const result = await (via === 'terminal' ? (deps.terminal ?? terminalViaChannel(config))(request) : runCommand({
 		root: config.root, cwd: decision.cwd, command: value.command, args: args as string[], timeoutSec: request.timeoutSec, ...(deps.promptIdleMs ? { promptIdleMs: deps.promptIdleMs } : {}),
-		env: { ...config.env, ...secrets }, logDirectory: config.logDirectory, ...(request.delegate ? { delegateEntry: config.delegateEntry } : {})
+		env: { ...config.env, ...secrets }, logDirectory: config.logDirectory, sandbox: sandboxOf(config), network: config.commandSandbox !== 'required' || needsNetwork(value.command, args as string[]), ...(request.delegate ? { delegateEntry: config.delegateEntry } : {})
 	})).catch((error: Error) => error);
 	if (!(result instanceof Error)) {
 		for (const variant of Object.values(secrets).flatMap(secretVariants)) { result.output = result.output.split(variant).join('[REDACTED]'); }
@@ -240,7 +253,7 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 		await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, error: code, systemCode }) + '\n').catch(() => undefined);
 		return { isError: true, text };
 	}
-	await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, exitCode: result.exitCode, durationMs: result.durationMs, timedOut: result.timedOut }) + '\n').catch(() => undefined);
+	await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, exitCode: result.exitCode, durationMs: result.durationMs, timedOut: result.timedOut, isolation: result.isolation }) + '\n').catch(() => undefined);
 	const status = result.timedOut ? 'timed out' : result.prompt ? 'stopped: waiting for input' : 'exit ' + result.exitCode;
 	// A command that asks questions cannot be answered through a closed stdin; the terminal tool lets the user answer.
 	const prompted = result.prompt ? '\n[ats-runner] The command stopped at a prompt: "' + result.prompt + '". ' +
@@ -249,7 +262,7 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 		? '\n[ats-runner] Budget: about ' + Math.max(0, config.maxTurns - calls) + ' turns left. Leave the work consistent and write the report now.' : '';
 	return {
 		isError: result.exitCode !== 0,
-		text: status + ' \u00b7 ' + (result.durationMs / 1000).toFixed(1) + ' s' + (result.truncated ? ' \u00b7 output truncated, full log: ' + result.logFile : '') + '\n' + (result.output || '(no output)') + prompted + secretsNote + budget
+		text: status + ' \u00b7 ' + (result.durationMs / 1000).toFixed(1) + ' s \u00b7 isolation: ' + result.isolation + (result.truncated ? ' \u00b7 output truncated, full log: ' + result.logFile : '') + '\n' + (result.output || '(no output)') + prompted + secretsNote + budget
 	};
 }
 

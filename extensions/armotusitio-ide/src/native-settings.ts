@@ -14,6 +14,7 @@ import { validEffort, validModel, MAX_AGENT_TURNS, type NativeEffort, type Nativ
 import { configuredPreset } from './native-permissions.ts';
 import type { PermissionPreset } from './native-permissions-types.ts';
 import { validateProviderBudgetPolicy, type ProviderBudgetPolicy } from './native-provider-quota.ts';
+import { COMMAND_SANDBOX_MODES, type CommandSandboxMode } from './native-command-sandbox.ts';
 
 /** The range `package.json` declares for `atsHarness.promptBudgetKiB`. */
 const MIN_PROMPT_KIB = 13;
@@ -79,6 +80,13 @@ export class HarnessSettings {
 		const kib: unknown = this.section().get('promptBudgetKiB', 64);
 		if (!Number.isSafeInteger(kib) || (kib as number) < MIN_PROMPT_KIB || (kib as number) > MAX_PROMPT_KIB) { throw Error('HARNESS_PROMPT_BUDGET_INVALID'); }
 		return (kib as number) * 1024;
+	}
+
+	/** `atsHarness.commandSandbox` (audit P01); an unknown value fails loudly instead of running commands unisolated. */
+	commandSandbox(): CommandSandboxMode {
+		const mode: unknown = this.section().get('commandSandbox', 'auto');
+		if (!COMMAND_SANDBOX_MODES.some(known => known === mode)) { throw Error('HARNESS_COMMAND_SANDBOX_INVALID'); }
+		return mode as CommandSandboxMode;
 	}
 
 	/** `atsHarness.agentCommands.allow`: user extras, always inside the IDE floor. */

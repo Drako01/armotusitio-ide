@@ -34,6 +34,7 @@ import { executeReviewedAgent, type AgentExecution, type ToolServerLaunch } from
 import { recordAgentMetric } from './native-agent-metrics.ts';
 import { withHarnessProvider } from './native-provider-environment.ts';
 import { reserveProviderInvocation, assertProviderBudget } from './native-provider-quota.ts';
+import { collectHarnessStorage } from './native-storage-gc.ts';
 
 /** What the tool server takes from the composition root. */
 export type ToolServerDeps = Pick<HarnessServices, 'vscode' | 'context' | 'controller' | 'settings' | 'executions' | 'devSecrets' | 'editorBackend' | 'mcpServers' | 'assertProviderCapacity' | 'authorized' | 'ensureTrust' | 'execSurfacesFile' | 'finishedInTerminal' | 'metricsDirectory' | 'nativeTransport' | 'permissionsPreset' | 'policyConfigOf' | 'projectKeyOf' | 'providerBudget' | 'providerCallsPer24h' | 'recordSpend' | 'selectNode'>;
@@ -45,6 +46,10 @@ export type ToolServerDeps = Pick<HarnessServices, 'vscode' | 'context' | 'contr
  */
 export function createToolServerFactory(deps: ToolServerDeps) {
 	const { vscode, context, controller, settings, executions, devSecrets, editorBackend, mcpServers, assertProviderCapacity, authorized, ensureTrust, execSurfacesFile, finishedInTerminal, metricsDirectory, nativeTransport, permissionsPreset, policyConfigOf, projectKeyOf, providerBudget, providerCallsPer24h, recordSpend, selectNode } = deps;
+	/** Run folders of this window still in use: the storage collector never removes them. */
+	const activeRuns = new Set<string>();
+	/** Projects whose storage was already collected in this window (audit R2). */
+	const collected = new Set<string>();
 	return async (root: string, maxTurns: number, provider: NativeProvider, inScope: (file: string) => boolean = () => true, extraEnv: Record<string, string> = {}, approve?: ApprovalAsk,
 		session?: { role: SessionRole; question: NonNullable<NativeTurnHooks['question']>; epoch(): number; profileEnvironment?: NodeJS.ProcessEnv; step?(step: ChatStep): void }, onStep?: (step: ChatStep) => void): Promise<{ launch: ToolServerLaunch; policy: string[]; ecosystems: string[]; dispose(): Promise<void> }> => {
 		let nodeAvailable = false;
@@ -58,6 +63,12 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 		const { policy, authority, subprojects, delegate } = await policyConfigOf(root);
 		const directory = path.join(metricsDirectory(root), 'runs', Date.now() + '-' + randomBytes(6).toString('hex'));
 		await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+		activeRuns.add(directory);
+		if (!collected.has(root)) {
+			collected.add(root);
+			// Best-effort housekeeping in the background: a failure only leaves old runs for the next window.
+			void collectHarnessStorage(metricsDirectory(root), { active: activeRuns }).catch(() => undefined);
+		}
 		const env = await withHarnessProvider({ ...(await currentCommandEnvironment()).env, ...extraEnv }, provider);
 		const mcp = createWorkMcpBridge({
 			client: {
@@ -127,7 +138,7 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 		// A native conversation can ask questions but has no git or file tools; only a writer gets them.
 		const writerTools = !!approve && (!session || session.role === 'writer');
 		const config: RunnerConfig = {
-			schemaVersion: 1, root, policy, env, logDirectory: path.join(directory, 'logs'), maxTurns, ...(native ? { approve: true } : {}), ...(session ? { turnEpochs: true } : {}),
+			schemaVersion: 1, root, policy, env, logDirectory: path.join(directory, 'logs'), maxTurns, commandSandbox: settings.commandSandbox(), ...(native ? { approve: true } : {}), ...(session ? { turnEpochs: true } : {}),
 			channel: { address: channel.address, token: channel.token }, mcpTools, ...(approve ? { terminal: true, jobs: true } : {}),
 			...(approve ? {
 				git: writerTools, files: writerTools, permissions: { preset: permissionsPreset() },
@@ -224,7 +235,7 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 			launch, policy: createCommandPolicy(approve ? { ...policy, permissions: await loadPermissions(root, undefined, vscode.l10n.t, { preset: permissionsPreset() }) } : policy).describe(), ecosystems: describeEcosystems(subprojects),
 			// The configuration goes; the command logs and audit stay with the run for the report.
 			// The token dies with the channel (EC-125).
-			dispose: async () => { userMcp?.dispose(); delegation?.dispose(); await Promise.all([fs.rm(configFile, { force: true }), fs.rm(launch.mcpConfigFile, { force: true }), channel.close()]); }
+			dispose: async () => { activeRuns.delete(directory); userMcp?.dispose(); delegation?.dispose(); await Promise.all([fs.rm(configFile, { force: true }), fs.rm(launch.mcpConfigFile, { force: true }), channel.close()]); }
 		};
 	};
 }
