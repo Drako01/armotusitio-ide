@@ -1,0 +1,230 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+/** The per-run `ats-runner` tool server (audit P06): its configuration, channel, approvals, delegation and user MCP bridges. */
+import type { Host, HarnessServices } from './native-harness-services.ts';
+import * as path from 'node:path';
+import * as fs from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { redactSecrets } from './native-redact.ts';
+import { currentCommandEnvironment } from './native-toolchain-env.ts';
+import { describeEcosystems } from './native-ecosystems.ts';
+import { createCommandPolicy } from './native-command-policy.ts';
+import { handleApprove, parseTerminalRequest, type RunnerConfig, type TerminalRequest } from './ats-runner.ts';
+import type { CommandResult } from './native-command-runner.ts';
+import { runInTerminal as runInIdeTerminal } from './native-terminal.ts';
+import { openToolChannel } from './native-tool-server.ts';
+import { createWorkMcpBridge, type WorkMcpTool } from './native-mcp-bridge.ts';
+import { parseApprovalDraft, type ApprovalAsk } from './native-approval.ts';
+import { ApprovedCommands } from './native-secret-gate.ts';
+import { parseAgentQuestions, type NativeTurnHooks } from './native-agent-transport.ts';
+import type { SessionRole } from './runtime/contracts.ts';
+import { loadPermissions } from './native-permissions.ts';
+import { repoFingerprint } from './native-git-tools.ts';
+import { projectPermissionsDigest } from './native-run-integrity.ts';
+import { runEditorTool } from './native-editor-tools.ts';
+import { createUserMcpBridge } from './native-user-mcp.ts';
+import { loadAgentProfiles } from './native-agent-profiles.ts';
+import { createDelegationBroker } from './native-agent-delegation.ts';
+import { resolveNodeRuntime } from './native-runtime.ts';
+import type { ChatStep } from './native-run-steps.ts';
+import { reviewAgentDraft, modelOption, effortOption, type NativeProvider, type AgentDraft } from './native-providers.ts';
+import { executeReviewedAgent, type AgentExecution, type ToolServerLaunch } from './native-agent-execution.ts';
+import { recordAgentMetric } from './native-agent-metrics.ts';
+import { withHarnessProvider } from './native-provider-environment.ts';
+import { reserveProviderInvocation, assertProviderBudget } from './native-provider-quota.ts';
+
+/** What the tool server takes from the composition root. */
+export type ToolServerDeps = Pick<HarnessServices, 'vscode' | 'context' | 'controller' | 'settings' | 'executions' | 'devSecrets' | 'editorBackend' | 'mcpServers' | 'assertProviderCapacity' | 'authorized' | 'ensureTrust' | 'execSurfacesFile' | 'finishedInTerminal' | 'metricsDirectory' | 'nativeTransport' | 'permissionsPreset' | 'policyConfigOf' | 'projectKeyOf' | 'providerBudget' | 'providerCallsPer24h' | 'recordSpend' | 'selectNode'>;
+
+/**
+ * Per-run configuration of the `ats-runner` tool server, written in the IDE's storage (outside the project) and
+ * removed after the run. A project Harness that declares `command-runner` runs each command itself (layer 2).
+ * `inScope` limits editor refactors to the run's scope (a goal's charter); a chat run may edit the whole project.
+ */
+export function createToolServerFactory(deps: ToolServerDeps) {
+	const { vscode, context, controller, settings, executions, devSecrets, editorBackend, mcpServers, assertProviderCapacity, authorized, ensureTrust, execSurfacesFile, finishedInTerminal, metricsDirectory, nativeTransport, permissionsPreset, policyConfigOf, projectKeyOf, providerBudget, providerCallsPer24h, recordSpend, selectNode } = deps;
+	return async (root: string, maxTurns: number, provider: NativeProvider, inScope: (file: string) => boolean = () => true, extraEnv: Record<string, string> = {}, approve?: ApprovalAsk,
+		session?: { role: SessionRole; question: NonNullable<NativeTurnHooks['question']>; epoch(): number; profileEnvironment?: NodeJS.ProcessEnv; step?(step: ChatStep): void }, onStep?: (step: ChatStep) => void): Promise<{ launch: ToolServerLaunch; policy: string[]; ecosystems: string[]; dispose(): Promise<void> }> => {
+		let nodeAvailable = false;
+		try { nodeAvailable = !(await resolveNodeRuntime()).embeddedNode; } catch { /* A stale user path can be repaired through the same picker. */ }
+		if (!nodeAvailable && approve) {
+			const chooseNode = vscode.l10n.t('Seleccionar Node.js');
+			if (await vscode.window.showWarningMessage(vscode.l10n.t('No se encontr\u00f3 Node.js para los comandos del proyecto. Eleg\u00ed su ejecutable; se guardar\u00e1 la ruta en tu configuraci\u00f3n de usuario.'), { modal: true }, chooseNode) !== chooseNode || !await selectNode()) {
+				throw Error('HARNESS_NODE_EXECUTABLE_UNAVAILABLE');
+			}
+		}
+		const { policy, authority, subprojects, delegate } = await policyConfigOf(root);
+		const directory = path.join(metricsDirectory(root), 'runs', Date.now() + '-' + randomBytes(6).toString('hex'));
+		await fs.mkdir(directory, { recursive: true, mode: 0o700 });
+		const env = await withHarnessProvider({ ...(await currentCommandEnvironment()).env, ...extraEnv }, provider);
+		const mcp = createWorkMcpBridge({
+			client: {
+				tools: async () => controller.mcp ? controller.mcp.client.tools() : [],
+				call: async (name, args) => controller.mcp.client.call(name, args)
+			},
+			enabled: () => vscode.workspace.isTrusted && !!controller.mcp?.enabled(),
+			canWrite: () => !!approve && permissionsPreset() !== 'readonly',
+			confirmWrite: async (name, args) => {
+				const accept = vscode.l10n.t('Autorizar cambio');
+				if (permissionsPreset() === 'readonly') { return false; }
+				return await vscode.window.showWarningMessage(vscode.l10n.t('El agente solicita un cambio en ArmotuSitio: {0}', name),
+					{ modal: true, detail: redactSecrets(JSON.stringify(args, null, 2)) }, accept) === accept;
+			}
+		});
+		// Discovery failure must not take away the runner's local tools. Calls still recheck availability.
+		const mcpTools: WorkMcpTool[] = await mcp.tools().catch(() => []);
+		/** One command in the visible IDE terminal: the person answers its prompts, the agent receives the redacted result. */
+		const runInTerminal = async (request: TerminalRequest): Promise<CommandResult> => {
+			const secrets = await devSecrets.forCommand(projectKeyOf(root), request.command, request.args, request.cwd);
+			const result = await runInIdeTerminal(vscode, {
+				root, cwd: request.cwd, command: request.command, args: request.args, timeoutSec: request.timeoutSec, env: { ...env, ...secrets }, logDirectory: path.join(directory, 'logs'),
+				...(request.delegate && delegate ? { delegateEntry: path.join(root, authority.entry!) } : {})
+			}, finishedInTerminal());
+			return { ...result, output: devSecrets.redact(result.output) };
+		};
+		let userMcp: ReturnType<typeof createUserMcpBridge> | undefined;
+		let delegation: ReturnType<typeof createDelegationBroker> | undefined;
+		const approvedCommands = new ApprovedCommands();
+		/**
+		 * Development secrets for one command, only when the IDE would run it now: its policy allows it, or the user approved
+		 * exactly this command moments ago. Every delivery is audited by secret name, never by value (audit P04).
+		 */
+		const secretsFor = async (command: string, args: string[], cwd: string): Promise<Record<string, string>> => {
+			const permissions = await loadPermissions(root, undefined, undefined, { preset: permissionsPreset() });
+			const decision = createCommandPolicy({ ...policy, permissions }).decide(command, args, cwd);
+			const target = decision.allowed || decision.reason === 'needs-approval' ? decision : undefined;
+			const granted = !!target && (target.allowed || approvedCommands.has(command, args, target.cwd));
+			const secrets = target && granted ? await devSecrets.forCommand(projectKeyOf(root), command, args, target.cwd) : {};
+			await fs.mkdir(path.join(directory, 'logs'), { recursive: true, mode: 0o700 });
+			await fs.appendFile(path.join(directory, 'logs', 'commands.jsonl'), JSON.stringify({ at: new Date().toISOString(), tool: 'secrets', command, args, cwd, granted, names: Object.keys(secrets) }) + '\n');
+			return secrets;
+		};
+		const channel = await openToolChannel(directory, async (method, params) => {
+			const input = (params ?? {}) as { name?: string; input?: Record<string, unknown>; command?: string; args?: string[]; cwd?: string };
+			if (method === 'editor' && typeof input.name === 'string') { return runEditorTool({ root, backend: editorBackend, inScope }, input.name, input.input ?? {}); }
+			if (method === 'work-mcp' && typeof input.name === 'string') { return mcp.call(input.name, input.input ?? {}); }
+			if (method === 'user-mcp' && userMcp && typeof input.name === 'string') { return userMcp.call(input.name, input.input ?? {}); }
+			if (method === 'delegate-readonly' && delegation) { return delegation.call(params); }
+			// Only a run that can ask the user (the chat) has an approver; any other run is denied.
+			if (method === 'approval') {
+				const draft = parseApprovalDraft(params, root);
+				const answer = draft && approve ? await approve(draft) : 'deny';
+				// The exact command the user just approved may receive its development secrets for a short time (audit P04).
+				if (answer !== 'deny' && draft?.kind === 'run' && typeof input.command === 'string' && Array.isArray(input.args)) { approvedCommands.record(input.command, input.args, input.cwd ?? '.'); }
+				return answer;
+			}
+			// Native sessions (r8): agent questions and the turn number that scopes refusals; validated, never trusted blindly.
+			if (method === 'question') { const questions = parseAgentQuestions(params); return questions && session ? session.question(questions) : undefined; }
+			if (method === 'epoch') { return session?.epoch() ?? 0; }
+			if (method === 'terminal' && approve) { const request = parseTerminalRequest(params); return request ? runInTerminal(request) : Promise.reject(Error('HARNESS_TOOL')); }
+			if (method === 'secrets' && typeof input.command === 'string') { return secretsFor(input.command, Array.isArray(input.args) ? input.args.filter(arg => typeof arg === 'string') : [], typeof input.cwd === 'string' ? input.cwd : '.'); }
+			throw Error('HARNESS_TOOL');
+		});
+		// Claude answers its permission prompts through `approve`: the r7 pilot, and every native session (r8).
+		const native = session ? provider === 'claude' : await nativeTransport(provider, !!approve);
+		// A native conversation can ask questions but has no git or file tools; only a writer gets them.
+		const writerTools = !!approve && (!session || session.role === 'writer');
+		const config: RunnerConfig = {
+			schemaVersion: 1, root, policy, env, logDirectory: path.join(directory, 'logs'), maxTurns, ...(native ? { approve: true } : {}), ...(session ? { turnEpochs: true } : {}),
+			channel: { address: channel.address, token: channel.token }, mcpTools, ...(approve ? { terminal: true, jobs: true } : {}),
+			...(approve ? {
+				git: writerTools, files: writerTools, permissions: { preset: permissionsPreset() },
+				projectPermissionsBaseline: await projectPermissionsDigest(root), repoBaseline: await repoFingerprint(root),
+				protectedBranches: settings.protectedBranches(),
+				execSurfacesFile: execSurfacesFile(root)
+			} : {}),
+			...(delegate ? { delegateEntry: path.join(root, authority.entry!) } : {})
+		};
+		// Only Claude currently exposes a locally probeable, empty-tool CLI surface for isolated children.
+		if (provider === 'claude' && writerTools && approve && (!session || session.profileEnvironment)) {
+			config.delegation = true;
+			delegation = createDelegationBroker({
+				profiles: () => loadAgentProfiles(root),
+				enabled: () => ensureTrust() && executions.delegationParents.has(root) && !executions.delegationParents.get(root)!.stopping,
+				step: session?.step ?? onStep, redact: text => devSecrets.redact(redactSecrets(text)),
+				authorize: async request => {
+					const parent = executions.delegationParents.get(root);
+					if (!parent || parent.stopping || !authorized(parent.folder) || parent.draft.provider !== provider) { return false; }
+					await parent.fence.assertCurrent();
+					const permissions = await loadPermissions(root, undefined, undefined, { preset: permissionsPreset() });
+					if (permissions.decide({ kind: 'mcp', server: 'ats-runner', tool: 'delegate_readonly' }).decision === 'deny') { return false; }
+					return await approve({
+						kind: 'mcp', title: vscode.l10n.t('Delegar a un agente de solo lectura'), rule: '', noRemember: 'inexact',
+						detail: [vscode.l10n.t('Esta acci\u00f3n consume una llamada adicional al modelo con la misma cuenta del agente principal.'),
+						'role: ' + request.role, 'profile: ' + (request.profile ?? 'default') + '; model: ' + (request.model ?? parent.draft.model ?? 'provider default') + '; tools: none; maxTurns: ' + (request.maxTurns ?? 6), devSecrets.redact(redactSecrets(request.instruction)).slice(0, 1000)]
+					}) === 'once';
+				},
+				launch: async request => {
+					const parent = executions.delegationParents.get(root);
+					if (!parent || parent.stopping || !authorized(parent.folder) || parent.draft.provider !== provider) { throw Error('HARNESS_DELEGATION_PARENT_UNAVAILABLE'); }
+					assertProviderCapacity(); executions.pendingChildren++;
+					let completeLaunch!: () => void;
+					const pending = new Promise<void>(resolve => { completeLaunch = resolve; });
+					parent.pending.add(pending);
+					try {
+						await parent.fence.assertCurrent();
+						if (!await projectPermissionsDigest(root).then(digest => digest === config.projectPermissionsBaseline)) { throw Error('HARNESS_DELEGATION_POLICY_CHANGED'); }
+						const permissions = await loadPermissions(root, undefined, undefined, { preset: permissionsPreset() });
+						if (permissions.decide({ kind: 'mcp', server: 'ats-runner', tool: 'delegate_readonly' }).decision === 'deny') { throw Error('HARNESS_DELEGATION_DENIED'); }
+						await assertProviderBudget(metricsDirectory(root), provider, providerBudget(parent.folder), parent.fence);
+						const cap = providerCallsPer24h(parent.folder);
+						if (cap > 0) { await reserveProviderInvocation(metricsDirectory(root), provider, parent.fence, cap); }
+						await parent.fence.assertCurrent();
+						if (!authorized(parent.folder) || parent.stopping) { throw Error('HARNESS_UNTRUSTED_WORKSPACE'); }
+						if (request.profileDigest && (await loadAgentProfiles(root)).digest !== request.profileDigest) { throw Error('HARNESS_DELEGATION_PROFILE_CHANGED'); }
+						const child: AgentDraft = {
+							schemaVersion: 1, provider, role: request.role, projectRoot: root, instruction: request.instruction,
+							readOnly: true, maxTurns: request.maxTurns ?? 6, ...modelOption(request.model ?? parent.draft.model), ...effortOption(parent.draft.effort)
+						};
+						const pinned = { ...(session?.profileEnvironment ?? parent.environment) };
+						// No child tool server: there is no recursion, MCP, git or write tool grant to inherit.
+						const execution = await executeReviewedAgent(reviewAgentDraft(child), child, 5 * 60 * 1000, undefined, undefined, undefined,
+							text => devSecrets.redact(text) !== text, undefined, () => ({ ...pinned }), true);
+						if (parent.stopping) { execution.cancel(); }
+						const tracked: AgentExecution = {
+							cancel: () => execution.cancel(), outcome: execution.outcome.then(async outcome => {
+								await parent.fence.assertCurrent();
+								await recordSpend(parent.folder, root, provider, parent.fence, outcome);
+								await recordAgentMetric(metricsDirectory(root), provider, child.role, outcome);
+								return outcome;
+							}).finally(() => { executions.childExecutions.delete(tracked); parent.children.delete(tracked); })
+						};
+						executions.childExecutions.add(tracked); parent.children.add(tracked); return tracked;
+					} finally { executions.pendingChildren--; parent.pending.delete(pending); completeLaunch(); }
+				}
+			});
+		}
+		// Codex cannot broker arbitrary user MCP requests itself in the supported app-server protocol.
+		// Expose only schemas through ats-runner; host credentials and execution remain behind the IDE broker.
+		if (provider === 'codex' && writerTools && approve) {
+			userMcp = createUserMcpBridge({
+				cwd: root, env,
+				entries: () => mcpServers.launchEntries(),
+				enabled: () => ensureTrust() && (vscode.workspace.workspaceFolders || []).some((folder: Host) =>
+					process.platform === 'win32' ? folder.uri.fsPath.toLowerCase() === root.toLowerCase() : folder.uri.fsPath === root),
+				authorize: async (server, tool, args) => {
+					const decision = await handleApprove({ ...config, mcpServers: [server] }, { tool_name: `mcp__${server}__${tool}`, input: args }, {
+						ask: async draft => { const validated = parseApprovalDraft(draft, root); return validated ? approve(validated) : 'deny'; }
+					});
+					return decision.behavior === 'allow';
+				}
+			});
+			mcpTools.push(...await userMcp.tools());
+		}
+		// User-added MCP servers only reach a native conversation that can ask the user: each of their tools goes through `approve`.
+		const userServers = native && approve ? await mcpServers.launchEntries() : {};
+		if (Object.keys(userServers).length) { config.mcpServers = Object.keys(userServers); }
+		const configFile = path.join(directory, 'runner.json');
+		await fs.writeFile(configFile, JSON.stringify(config), { mode: 0o600 });
+		const launch = { command: process.execPath, args: [path.join(context.extensionPath ?? context.extensionUri?.fsPath ?? '', 'dist', 'ats-runner.js'), configFile], env: { ELECTRON_RUN_AS_NODE: '1' }, mcpConfigFile: path.join(directory, 'mcp.json'), ...(writerTools ? { git: true, files: true } : {}), ...(native ? { approve: true } : {}) };
+		await fs.writeFile(launch.mcpConfigFile, JSON.stringify({ mcpServers: { ...userServers, 'ats-runner': { type: 'stdio', command: launch.command, args: launch.args, env: launch.env } } }), { mode: 0o600 });
+		return {
+			launch, policy: createCommandPolicy(approve ? { ...policy, permissions: await loadPermissions(root, undefined, vscode.l10n.t, { preset: permissionsPreset() }) } : policy).describe(), ecosystems: describeEcosystems(subprojects),
+			// The configuration goes; the command logs and audit stay with the run for the report.
+			// The token dies with the channel (EC-125).
+			dispose: async () => { userMcp?.dispose(); delegation?.dispose(); await Promise.all([fs.rm(configFile, { force: true }), fs.rm(launch.mcpConfigFile, { force: true }), channel.close()]); }
+		};
+	};
+}
