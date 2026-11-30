@@ -3,17 +3,24 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 'use strict';
-const vscode = require('vscode');
-const path = require('node:path');
-const fs = require('node:fs/promises');
-const { randomUUID, createHash } = require('node:crypto');
-const { HarnessWorkflow, nativeRun, redact } = require('./workflow.ts');
-const { readEvidence } = require('./evidence.ts');
-const { toolArgs } = require('./catalog.ts');
-const { capabilities, nativeEntry, sortActivity } = require('./adapter.ts');
+import type { Host } from './native-harness-services.ts';
+import * as path from 'node:path';
+import * as fs from 'node:fs/promises';
+import { randomUUID, createHash } from 'node:crypto';
+import { HarnessWorkflow as DefaultWorkflow, nativeRun as defaultNativeRun, redact } from './workflow.ts';
+import { readEvidence } from './evidence.ts';
+import { toolArgs } from './catalog.ts';
+import { capabilities, nativeEntry, sortActivity } from './adapter.ts';
+
+/** The native runtime the workspace drives; tests pass fakes. */
+export interface WorkspaceRuntime {
+	readonly HarnessWorkflow: typeof DefaultWorkflow;
+	readonly nativeRun: typeof defaultNativeRun;
+}
 
 /** Connect the webview to native lifecycle actions; never accept commands or filesystem paths from it. */
-function createWorkspace(context: any, controller: any, projects: any) {
+export function createWorkspace(vscode: Host, context: any, controller: any, projects: any, runtime: WorkspaceRuntime = { HarnessWorkflow: DefaultWorkflow, nativeRun: defaultNativeRun }) {
+	const { HarnessWorkflow, nativeRun } = runtime;
 	const t = (message: any) => vscode.l10n.t(message);
 	const output = vscode.window.createOutputChannel('ArmotuSitio Harness');
 	let generation = 0;
@@ -314,4 +321,3 @@ function createWorkspace(context: any, controller: any, projects: any) {
 	return bridge;
 }
 
-module.exports = { createWorkspace };

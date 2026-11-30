@@ -6,10 +6,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { stripTypeScriptTypes } = require('node:module');
+const { createExtension } = require('../src/extension-host.ts');
 
 function harness(trusted = true, notifications = 'errors') {
 	let controller, executed = 0, confirm = 'Run';
@@ -46,10 +43,8 @@ function harness(trusted = true, notifications = 'errors') {
 		Task: class { }, ProcessExecution: class { constructor(_file, _args, options) { processOptions.push(options); } }, TaskRevealKind: { Always: 1 }, TaskPanelKind: { New: 1 },
 		tasks: { async executeTask() { executed++; if (failStart) { throw new Error('Cannot start task'); } return execution; }, onDidEndTaskProcess: noopEvent, onDidEndTask: noopEvent }
 	};
-	const module = { exports: {} };
 	const core = { detect: () => available ? ({ root: '/repo', name: 'RedEvent', id: 'redevent', actions }) : null, command: (_, action) => ({ executable: 'pnpm', args: ['harness:' + action], cwd: '/repo' }) };
-	vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, '../extension.ts'), 'utf8')), { module, Date: clock, require: n => n === './src/adapter.ts' ? require('../src/adapter.ts') : n === 'vscode' ? vscode : n === './src/core.ts' ? core : n === './src/provider.ts' ? { readProvider: async () => provider, selectProvider: async () => { } } : n === './src/home.ts' ? { registerHome() { } } : n === './src/mcp.ts' ? { registerMcp() { } } : n === './src/chat.ts' ? { registerChat() { } } : n === './src/activity.ts' ? { History: require('../src/activity.ts').History, registerActivity() { } } : n === './src/native-integration.ts' ? { registerNativeHarness() { } } : n === './src/native-activity-feed.ts' ? { createActivityFeed: () => ({}) } : { register() { } } });
-	module.exports.activate({ subscriptions: [], workspaceState: { get: () => [], update: async () => { } } });
+	createExtension(vscode, { detect: core.detect, command: core.command, validatePlan: undefined, registerIntegrations() { }, registerHome() { }, registerActivity() { }, registerMcp() { }, registerChat() { }, readProvider: async () => provider, selectProvider: async () => { }, registerNativeHarness() { }, createActivityFeed: () => ({}) }, clock).activate({ subscriptions: [], workspaceState: { get: () => [], update: async () => { } } });
 	return { controller, execution, notices, commands, processOptions, provider: value => { provider = value; }, executed: () => executed, advance: milliseconds => { now += milliseconds; }, confirm: value => { confirm = value; }, mode: value => { notifications = value; }, disable: () => { enabled = false; }, select: value => { selection = value; }, rejectNotification: () => { rejectNotification = true; }, trust: value => { vscode.workspace.isTrusted = value; }, available: value => { available = value; }, actions: value => { actions = value; }, failStart: value => { failStart = value; } };
 }
 

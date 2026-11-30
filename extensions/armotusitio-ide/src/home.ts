@@ -3,23 +3,23 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 'use strict';
-const vscode = require('vscode');
-const { randomBytes } = require('node:crypto');
-const { createWorkspace } = require('./workspace.ts');
-const { inicioLabels } = require('./home-labels.ts');
+import type { VsCode } from './host-types.ts';
+import { randomBytes } from 'node:crypto';
+import { createWorkspace as defaultCreateWorkspace } from './workspace.ts';
+import { inicioLabels } from './home-labels.ts';
 
 /**
  * Inicio: the Harness control center. The top answers what is running, what needs you and how to ask for something;
  * it reads the shared activity feed and acts through the chat's own methods. Earlier tools live under "Mas".
  */
-function registerHome(context: any, controller: any, projects: any, options: any) {
+export function registerHome(vscode: VsCode, context: any, controller: any, projects: any, options: any, createWorkspace: typeof defaultCreateWorkspace = defaultCreateWorkspace) {
 	let panel: any;
 	let updateRevision = 0;
 	let draft: any;
 	let reveal: any;
 	const t = (message: any, ...args: any[]) => vscode.l10n.t(message, ...args);
 	const { feed, chat } = options || {};
-	const workspace = createWorkspace(context, controller, projects);
+	const workspace = createWorkspace(vscode, context, controller, projects);
 	const folders = () => (vscode.workspace.workspaceFolders || []).map((folder: any) => ({ name: folder.name, id: folder.uri.toString() }));
 	/** Feed changes arrive at most four times per second and carry only the items, not the whole page state. */
 	const postFeed = () => { void panel?.webview.postMessage({ type: 'feed', items: feed?.snapshot() || [] }); };
@@ -166,4 +166,3 @@ function registerHome(context: any, controller: any, projects: any, options: any
 	context.subscriptions.push(controller.onDidChangeTreeData(update), vscode.workspace.onDidGrantWorkspaceTrust(update), { dispose: () => panel?.dispose() });
 }
 
-module.exports = { registerHome };

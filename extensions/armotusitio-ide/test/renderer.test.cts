@@ -6,10 +6,10 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const { stripTypeScriptTypes } = require('node:module');
 const { chromium } = require('playwright-core');
+const { registerHome } = require('../src/home.ts');
 const test = require('node:test');
 const root = path.resolve(__dirname, '..');
 const noop = () => ({ dispose() { } });
@@ -19,16 +19,15 @@ async function main() {
 	const panel = { reveal() { }, onDidDispose: noop, webview: { cspSource: 'https://audit.invalid', asWebviewUri: value => value, onDidReceiveMessage: fn => { receive = fn; return noop(); }, postMessage: value => { state = value; } } };
 	const vscode = { l10n: { t: value => value }, ViewColumn: { One: 1 }, Uri: { joinPath: (base, ...parts) => base + '/' + parts.join('/') }, workspace: { isTrusted: true, onDidGrantWorkspaceTrust: noop }, window: { createWebviewPanel: () => panel }, commands: { registerCommand: (id, fn) => { commands.set(id, fn); return noop(); }, executeCommand() { } } };
 	const workspace = { views: () => [], toolResult: () => undefined, receive: async () => false };
-	const module = { exports: {} };
-	vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(root, 'src/home.ts'), 'utf8')), { module, require: name => name === 'vscode' ? vscode : name === './home-labels.ts' ? require('../src/home-labels.ts') : name === './workspace.ts' ? { createWorkspace: () => workspace } : require(name) });
-	module.exports.registerHome({ extensionUri: 'https://audit.invalid', subscriptions: [] }, { getProvider: async () => ({ label: 'Codex', supported: true }), getHistory: () => [], progress: [], onDidChangeTreeData: noop }, async () => [{ profile: { id: 'redevent', name: 'RedEvent', root: '/repo', actions: [], workflow: true, tools: [] } }]);
+	registerHome(vscode, { extensionUri: 'https://audit.invalid', subscriptions: [] }, { getProvider: async () => ({ label: 'Codex', supported: true }), getHistory: () => [], progress: [], onDidChangeTreeData: noop }, async () => [{ profile: { id: 'redevent', name: 'RedEvent', root: '/repo', actions: [], workflow: true, tools: [] } }], undefined, () => workspace);
 	commands.get('atsIde.home')(); await receive({ action: 'ready' });
 	let html = panel.webview.html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '').replace(/<script[^>]*src=[^>]*><\/script>/g, '').replace(/<link[^>]*>/g, '');
 	html = html.replace('</head>', '<style>:root{--vscode-editor-background:#181818;--vscode-editor-foreground:#ddd;--vscode-descriptionForeground:#aaa;--vscode-panel-border:#333;--vscode-font-family:Segoe UI;--vscode-button-background:#0078d4;--vscode-button-foreground:white;--vscode-button-secondaryBackground:#333;--vscode-input-background:#222;--vscode-input-foreground:#eee;--vscode-progressBar-background:#0078d4;--vscode-editorWarning-foreground:#d7ba7d;--vscode-textLink-foreground:#4daafc}' + fs.readFileSync(path.join(root, 'resources/home.css'), 'utf8') + '</style></head>');
 	html = html.replace(/<img[^>]*>/g, '');
 	const sources = Object.fromEntries(['home', 'workflow', 'tools', 'reconcile'].map(name => ['./' + name + '.ts', stripTypeScriptTypes(fs.readFileSync(path.join(root, 'resources/' + name + '.ts'), 'utf8'))]));
 	sources['./home/feed.ts'] = stripTypeScriptTypes(fs.readFileSync(path.join(root, 'resources/home/feed.ts'), 'utf8'));
-	sources['../src/presentation.ts'] = stripTypeScriptTypes(fs.readFileSync(path.join(root, 'src/presentation.ts'), 'utf8'));
+	// The page loads sources through a CommonJS shim; `presentation.ts` is an ES module, so its export list becomes `module.exports`.
+	sources['../src/presentation.ts'] = stripTypeScriptTypes(fs.readFileSync(path.join(root, 'src/presentation.ts'), 'utf8')).replace(/^export \{(?<names>[^}]*)\};$/m, 'module.exports = {$<names>};');
 	const browser = await chromium.launch({ headless: true, ...(process.env.ATS_TEST_BROWSER ? { executablePath: process.env.ATS_TEST_BROWSER } : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : { channel: 'chrome' }) });
 	const results = [];
 	try {
