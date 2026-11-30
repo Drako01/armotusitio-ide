@@ -2,19 +2,18 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const { constants } = require('node:fs');
-const { parseEnv } = require('node:util');
-const { createHash } = require('node:crypto');
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { constants } from 'node:fs';
+import { parseEnv } from 'node:util';
+import { createHash } from 'node:crypto';
 
 /** Bind a reviewed plan to its private provider configuration without exposing its contents. */
 async function providerRevision(profile: any) {
 	try {
 		const file = await envPath(profile);
 		const info = await fs.stat(file).catch((error: any) => { if (error.code === 'ENOENT') { return null; } throw error; });
-		if (info?.size > 65536) { throw new Error('Harness configuration too large'); }
+		if (info && info.size > 65536) { throw new Error('Harness configuration too large'); }
 		return createHash('sha256').update(JSON.stringify([info ? await fs.readFile(file, 'utf8') : '', process.env.HARNESS_HOST || '', process.env.HARNESS_AGENT_COMMAND || ''])).digest('hex');
 	} catch { return 'unavailable'; }
 }
@@ -142,4 +141,4 @@ async function selectProvider(project: any, vscode: any, available = cliAvailabl
 	} catch { vscode.window.showErrorMessage(t('No se pudo cambiar la IA. Revis\u00e1 los permisos y los cambios pendientes de .harness/.env.')); }
 }
 
-module.exports = { providerState, hostEdits, readProvider, providerRevision, cliAvailable, selectProvider };
+export { providerState, hostEdits, readProvider, providerRevision, cliAvailable, selectProvider };

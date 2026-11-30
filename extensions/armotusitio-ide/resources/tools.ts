@@ -22,7 +22,7 @@ function toolsUi(ide) {
 		document.getElementById('tool-host-label').hidden = tool?.input !== 'host';
 		run.disabled = !latest?.trusted || !tool || latest.toolResult?.running === true;
 	}
-	function options(select, rows) {
+	function options(select: HTMLSelectElement, rows: Array<[string, string]>) {
 		if (JSON.stringify(rows) === JSON.stringify(Array.from(select.options).map(option => [option.value, option.textContent]))) { return; }
 		const value = select.value;
 		select.replaceChildren(...rows.map(([id, title]) => { const option = document.createElement('option'); option.value = id; option.textContent = title; return option; }));
@@ -35,7 +35,7 @@ function toolsUi(ide) {
 		if (signature !== toolSignature) {
 			toolSignature = signature;
 			const value = choice.value; choice.replaceChildren();
-			for (const group of [...new Set(all.map(tool => tool.group))]) {
+			for (const group of [...new Set<string>(all.map(tool => tool.group))]) {
 				const section = document.createElement('optgroup'); section.label = latest.labels.toolGroups[group];
 				for (const tool of all.filter(tool => tool.group === group)) { const option = document.createElement('option'); option.value = tool.id; option.textContent = tool.title; section.append(option); }
 				choice.append(section);

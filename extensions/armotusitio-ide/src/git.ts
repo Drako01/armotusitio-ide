@@ -2,10 +2,9 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { spawn } from 'node:child_process';
 function validRef(ref: any) { return /^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,120}$/.test(ref) && !ref.includes('..') && !ref.endsWith('.lock'); }
 function git(root: any, args: any, opts: { signal?: AbortSignal } = {}) {
 	return new Promise<string>((resolve, reject) => {
@@ -35,4 +34,4 @@ async function createWorktree(root: any, baseDir: any, branch: any) {
 	await git(root, ['worktree', 'add', '-b', branch, target]);
 	return target;
 }
-module.exports = { git, listWorktrees, createWorktree, validRef };
+export { git, listWorktrees, createWorktree, validRef };

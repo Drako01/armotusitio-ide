@@ -152,7 +152,7 @@ function workspaceUi(ide) {
 				}
 				if (entry.previousPlan) {
 					const comparison = details(article, labels.planComparison, 'plan-comparison');
-					const steps = plans => new Map((plans || []).flatMap(plan => (plan.nodes || []).map(node => [`${plan.domain}/${node.id}`, { signature: JSON.stringify(node), title: `${labels[plan.domain] || plan.domain} \u00b7 ${labels[node.agent] || node.agent || node.id}${node.id !== node.agent ? ' / ' + node.id : ''}` }])));
+					const steps = (plans): Map<string, { signature: string; title: string }> => new Map((plans || []).flatMap(plan => (plan.nodes || []).map(node => [`${plan.domain}/${node.id}`, { signature: JSON.stringify(node), title: `${labels[plan.domain] || plan.domain} \u00b7 ${labels[node.agent] || node.agent || node.id}${node.id !== node.agent ? ' / ' + node.id : ''}` }])));
 					const previous = steps(entry.previousPlan), current = steps(entry.plan); let differences = 0;
 					for (const [key, step] of previous) { if (current.get(key)?.signature !== step.signature) { comparison.append(element('p', '\u2212 ' + step.title, 'diff-removed')); differences++; } }
 					for (const [key, step] of current) { if (previous.get(key)?.signature !== step.signature) { comparison.append(element('p', '+ ' + step.title, 'diff-added')); differences++; } }
@@ -231,8 +231,8 @@ function workspaceUi(ide) {
 			if (entry.nativeId) { button(secondary, labels.export, 'exportTask', entry); button(secondary, labels.reuse, 'reuseTask', entry); }
 			article.append(actions);
 			const cached = cards.get(entry.id);
-			const node = cached ? reconcile(cached, article) : article; cards.set(entry.id, node); desired.push(node);
-			const logSearch = node.querySelector<HTMLInputElement>('[data-key="log-search"]'); if (logSearch) { logSearch.oninput = article.querySelector<HTMLInputElement>('[data-key="log-search"]').oninput; }
+			const node: HTMLElement = cached ? reconcile(cached, article) : article; cards.set(entry.id, node); desired.push(node);
+			const logSearch = node.querySelector<HTMLInputElement>('[data-key="log-search"]'); if (logSearch) { logSearch.oninput = (article.querySelector('[data-key="log-search"]') as HTMLInputElement).oninput; }
 			const output = node.querySelector<HTMLElement>('[data-key="log-output"]'); if (output) { output.onscroll = () => { if (output.scrollTop + output.clientHeight < output.scrollHeight - 8) { following.delete(entry.id); } }; if (following.has(entry.id)) { requestAnimationFrame(() => { output.scrollTop = output.scrollHeight; }); } }
 		}
 		for (const [id] of cards) { if (!state.workflows.some(entry => entry.id === id)) { cards.delete(id); } }

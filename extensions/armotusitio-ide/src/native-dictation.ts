@@ -3,8 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /* Dictation through Windows voice typing: the IDE ships no speech engine, so it presses Win+H for the user. */
-'use strict';
-const { execFile } = require('node:child_process');
+import { execFile } from 'node:child_process';
 
 const DICTATION_TIMEOUT_MS = 15000;
 const VK_LWIN = 0x5B, VK_H = 0x48, KEYEVENTF_KEYUP = 2;
@@ -29,4 +28,4 @@ function startDictation(): Promise<void> {
 	});
 }
 
-module.exports = { dictationSupported, startDictation, PRESS_WIN_H };
+export { dictationSupported, startDictation, PRESS_WIN_H };

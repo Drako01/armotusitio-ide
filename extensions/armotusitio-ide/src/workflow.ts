@@ -2,17 +2,15 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const { spawn, execFile } = require('node:child_process');
-const { promisify } = require('node:util');
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
+import { spawn, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 const executeFile = promisify(execFile);
-const { readProvider, providerRevision } = require('./provider.ts');
-const { logReference } = require('./evidence.ts');
-const { nativeEntry } = require('./adapter.ts');
-const { createHash } = require('node:crypto');
+import { readProvider, providerRevision } from './provider.ts';
+import { logReference } from './evidence.ts';
+import { nativeEntry } from './adapter.ts';
 const identityPattern = /^[a-z0-9][a-z0-9._-]{0,99}$/i;
 const phases = ['preparing', 'questions', 'review', 'creating', 'running', 'stopping', 'completed', 'failed', 'interrupted', 'blocked', 'cancelled', 'pending', 'unknown'];
 
@@ -24,7 +22,7 @@ type NativeOptions = { authorize?: () => boolean; node?: string; host?: string; 
 type Entry = { nodeStates?: Record<string, string>; evidence?: Record<string, string>; nativePlanRevision?: string; creationUncertain?: boolean; providerRevision?: string; logs?: string; issueKey?: string; planDigest?: string; reviewed?: string; previousPlan?: object[]; cancellation?: boolean; observedAt?: number; detectedEndedAt?: number; detectedAt?: number; origin?: string; timeline?: { phase: string; at: number; attempt?: number; unit?: string }[]; title?: string; id: string; project: string; profile?: { id: string; root: string }; host: string; phase: string; startedAt: number; endedAt?: number; questions: Question[]; knownQuestions: Question[]; answers: Record<string, string>; file?: string; nativeId?: string; error?: string; mode?: string; ready?: boolean; plan?: { domain: string; nodes: { id: string; agent: string; kind?: string; dependencies?: string[] }[] }[]; warnings?: { id?: string; message: string; hint: string; blocking: boolean }[]; progress?: ReturnType<typeof progressView>; progressError?: boolean; checkedAt?: number; restored?: boolean };
 
 /** Keep user prompts and credentials out of execution summaries and diagnostic output. */
-const { redactSecrets: redact } = require('./native-redact.ts');
+import { redactSecrets as redact } from './native-redact.ts';
 
 const sharedReads = new Map();
 const rootReads = new Map();
@@ -330,7 +328,7 @@ class HarnessWorkflow {
 		this.readings.set(id, reading);
 		try { await reading; } finally { if (this.readings.get(id) === reading) { this.readings.delete(id); } }
 	}
-	async sampleProgress(id: any, profile: any, seed = undefined) {
+	async sampleProgress(id: any, profile: any, seed?: NativeData) {
 		const entry = this.entry(id, profile);
 		entry.profile = profile;
 		if (!entry.nativeId) { return; }
@@ -363,7 +361,7 @@ class HarnessWorkflow {
 		}
 		this.changed();
 	}
-	async observe(profile: any, nativeId: any, seed = undefined) {
+	async observe(profile: any, nativeId: any, seed?: NativeData) {
 		if (!this.options.allowed(profile) || !identityPattern.test(nativeId || '')) { throw new Error('HARNESS_WORKSPACE'); }
 		let entry = this.all().find(item => item.project === profile.root && item.nativeId === nativeId);
 		if (!entry) {
@@ -430,4 +428,4 @@ class HarnessWorkflow {
 	}
 }
 
-module.exports = { HarnessWorkflow, nativeRun, answerArgs, progressView, redact, phases };
+export { HarnessWorkflow, nativeRun, answerArgs, progressView, redact, phases };

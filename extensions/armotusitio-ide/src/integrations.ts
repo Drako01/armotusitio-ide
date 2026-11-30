@@ -2,12 +2,11 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const vscode = require('vscode');
-const path = require('node:path');
-const { git, listWorktrees, createWorktree } = require('./git.ts');
-const { indexProject, summary } = require('./context.ts');
-async function chooseProject(projects: any) { const all = await projects(); if (all.length === 1) { return all[0]; } return (await vscode.window.showQuickPick(all.map((p: any) => ({ label: p.profile.name, description: p.profile.root, project: p })), { placeHolder: 'Select project' }))?.project; }
+import * as vscode from 'vscode';
+import * as path from 'node:path';
+import { git, listWorktrees, createWorktree } from './git.ts';
+import { indexProject, summary } from './context.ts';
+async function chooseProject(projects: any) { const all = await projects(); if (all.length === 1) { return all[0]; } return (await vscode.window.showQuickPick<vscode.QuickPickItem & { project: any }>(all.map((p: any) => ({ label: p.profile.name, description: p.profile.root, project: p })), { placeHolder: 'Select project' }))?.project; }
 function trust() { if (!vscode.workspace.isTrusted) { vscode.window.showWarningMessage('This action requires a trusted workspace.'); return false; } return true; }
 async function runTool(project: any, name: any, args: any, label: any) {
 	const task = new vscode.Task({ type: 'ats-ide-tool', name }, project.folder, label, 'ArmoTuSitio IDE', new vscode.ProcessExecution(name, args, { cwd: project.profile.root }));
@@ -46,11 +45,11 @@ function register(context: any, projects: any) {
 		if (!trust()) { return; } const p = await chooseProject(projects); if (!p) { return; }
 		const provider = await vscode.window.showQuickPick(['codex', 'claude'], { placeHolder: 'Select installed and authenticated CLI' });
 		if (!provider) { return; }
-		const prompt = await vscode.window.showInputBox({ prompt: 'Task to send to ' + provider, maxLength: 4000, ignoreFocusOut: true });
+		const prompt = await vscode.window.showInputBox({ prompt: 'Task to send to ' + provider, ignoreFocusOut: true, validateInput: (value: string) => value.length > 4000 ? vscode.l10n.t('La tarea admite hasta {0} caracteres.', '4000') : undefined });
 		if (!prompt?.trim()) { return; }
 		const args = provider === 'codex' ? ['exec', prompt] : ['-p', prompt];
 		if (await vscode.window.showWarningMessage(provider + ' will execute within ' + p.profile.name + ' and may modify files. Review its permissions and scope.', { modal: true }, 'Run agent') !== 'Run agent') { return; }
 		await runTool(p, provider, args, 'ATS Agent: ' + provider);
 	});
 }
-module.exports = { register };
+export { register };

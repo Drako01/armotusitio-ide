@@ -17,7 +17,7 @@ function feedUi(ide) {
 	let folders = [];
 	const rendered = new Map();
 
-	function el(tag, className, text) {
+	function el(tag: string, className?: string, text?: string) {
 		const node = document.createElement(tag);
 		if (className) { node.className = className; }
 		if (text !== undefined) { node.textContent = text; }
@@ -42,7 +42,7 @@ function feedUi(ide) {
 		node.append(el('p', 'feed-meta muted', meta.join(' · ')));
 		const actions = el('div', 'feed-actions');
 		item.actions.forEach((action, index) => {
-			const button = el('button', index === 0 && action !== 'open' ? 'primary' : 'secondary', L.actions[action] || action);
+			const button = el('button', index === 0 && action !== 'open' ? 'primary' : 'secondary', L.actions[action] || action) as HTMLButtonElement;
 			button.type = 'button';
 			button.addEventListener('click', () => { button.disabled = true; ide.postMessage({ action: 'act', id: item.id, command: action }); });
 			actions.append(button);

@@ -15,6 +15,7 @@
 		"allowImportingTsExtensions": true
 	},
 	"include": [
+		"../../src/vscode-dts/vscode.d.ts",
 		"extension.ts",
 		"src/**/*.ts"
 	]

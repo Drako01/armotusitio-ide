@@ -2,11 +2,10 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const { tools } = require('./catalog.ts');
-const { inspectHarnessAuthority } = require('./native-authority.ts');
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { tools } from './catalog.ts';
+import { inspectHarnessAuthority } from './native-authority.ts';
 
 const profiles = Object.freeze({
 	redevent: Object.freeze({ id: 'redevent', name: 'RedEvent', packageName: 'redevent', harnessDir: '.harness', repo: 'Drako01/redevent' }),
@@ -46,4 +45,4 @@ function validatePlan(json: any) {
 	for (const task of json.tasks) { visit(task.id); }
 	return { tasks: json.tasks.length, budget: json.tasks.reduce((n: any, t: any) => n + t.budget, 0) };
 }
-module.exports = { profiles, ACTIONS, detect, command, validatePlan };
+export { profiles, ACTIONS, detect, command, validatePlan };

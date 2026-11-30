@@ -8,7 +8,7 @@ const renderWorkflow = require('./workflow.ts').workspaceUi(ide);
 const renderTools = require('./tools.ts').toolsUi(ide);
 const inicio = require('./home/feed.ts').feedUi(ide);
 document.addEventListener('click', event => {
-	const button = event.target.closest('button[data-action]');
+	const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]');
 	if (button && !button.disabled && button.dataset.action === 'compose') {
 		inicio.openMore();
 		const composer = document.getElementById('task-composer') as HTMLDetailsElement;
