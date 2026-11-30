@@ -3,9 +3,10 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /** Local cross-process execution fence. All participating engines must use the SAME storage path. */
+import { processAlive, writeDurable } from './native-durable-fs.ts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { isCanonicalDirectory } from './native-path.ts';
 
 export type FenceOwner = 'native-task' | 'native-agent' | 'native-workflow' | 'project';
@@ -69,14 +70,7 @@ async function currentEpoch(storage: string, projectKey: string): Promise<number
 }
 async function storeEpoch(storage: string, projectKey: string, epoch: number): Promise<void> {
 	const target = path.join(storage, EPOCH);
-	const tmp = target + '.' + randomUUID() + '.tmp';
-	const handle = await fs.open(tmp, 'wx', 0o600);
-	try {
-		await handle.writeFile(JSON.stringify({ schemaVersion: 1, projectKey, epoch }));
-		await handle.sync();
-	} finally { await handle.close(); }
-	try { await fs.rename(tmp, target); }
-	finally { await fs.rm(tmp, { force: true }); }
+	await writeDurable(target, { schemaVersion: 1, projectKey, epoch }, false);
 }
 
 /**
@@ -158,12 +152,7 @@ export interface SharedFenceRecovery {
 
 /** A missing process is necessary but not sufficient for recovery. EPERM remains uncertain. */
 function assertOwnerExited(pid: number): void {
-	try {
-		process.kill(pid, 0);
-		throw Error('HARNESS_FENCE_OWNER_ACTIVE');
-	} catch (error) {
-		if ((error as NodeJS.ErrnoException).code !== 'ESRCH') { throw error; }
-	}
+	if (processAlive(pid)) { throw Error('HARNESS_FENCE_OWNER_ACTIVE'); }
 }
 
 async function assertNoUncertainArtifacts(storage: string): Promise<void> {

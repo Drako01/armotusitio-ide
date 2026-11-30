@@ -2,9 +2,10 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { writeFileDurable } from './native-durable-fs.ts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 
 export interface EvidenceFingerprint {
 	schemaVersion: 1;
@@ -69,14 +70,7 @@ export async function saveEvidenceMetadata(storage: string, fingerprint: Evidenc
 	if ((await fs.lstat(storage)).isSymbolicLink()) { throw Error('HARNESS_EVIDENCE_SYMLINK'); }
 	const payload: EvidenceRecord = { schemaVersion: 1, fingerprint: key, ...record, recordedAt: new Date().toISOString() };
 	for (const name of [`${key}.${record.taskId}.${record.attemptId}.json`, `${key}.json`]) {
-		const target = path.join(storage, name);
-		const temp = `${target}.${randomUUID()}.tmp`;
-		try {
-			await fs.writeFile(temp, JSON.stringify(payload), { flag: 'wx', mode: 0o600 });
-			await fs.rename(temp, target);
-		} finally {
-			await fs.rm(temp, { force: true });
-		}
+		await writeFileDurable(path.join(storage, name), JSON.stringify(payload));
 	}
 }
 

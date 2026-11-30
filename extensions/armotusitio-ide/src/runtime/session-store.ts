@@ -11,9 +11,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash } from 'node:crypto';
-import { withFileLock } from '../native-chat.ts';
-import { processAlive } from '../native-runtime.ts';
-import { safeStorage, writeDurable } from '../native-worktree-checkpoint.ts';
+import { processAlive, safeStorage, withFileLock, writeDurable } from '../native-durable-fs.ts';
 import type { NativeProvider } from '../native-providers.ts';
 import type { SessionIdentity, SessionRole, SessionState } from './contracts.ts';
 

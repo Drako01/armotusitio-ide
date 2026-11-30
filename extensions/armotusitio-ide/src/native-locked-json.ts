@@ -8,8 +8,7 @@
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { withFileLock } from './native-chat.ts';
-import { safeStorage, writeDurable } from './native-worktree-checkpoint.ts';
+import { safeStorage, withFileLock, writeDurable } from './native-durable-fs.ts';
 
 export class LockedJson<T> {
 	private readonly directory: string;

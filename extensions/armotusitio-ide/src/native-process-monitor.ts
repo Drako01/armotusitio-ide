@@ -9,7 +9,7 @@
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { processAlive } from './native-runtime.ts';
+import { processAlive } from './native-durable-fs.ts';
 import type { ActivityFeed, ActivityItem } from './native-activity-feed.ts';
 
 /** Written by the process at each phase: `{"title":"Release r5","phase":"build-all","percent":40,"pid":123,"log":"/abs/build.log","state":"running"}`. */

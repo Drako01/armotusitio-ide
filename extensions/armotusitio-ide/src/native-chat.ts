@@ -6,8 +6,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { safeStorage, writeDurable } from './native-worktree-checkpoint.ts';
-import { processAlive } from './native-runtime.ts';
+import { processAlive, safeStorage, withFileLock, writeDurable } from './native-durable-fs.ts';
 import type { NativeProvider } from './native-providers.ts';
 
 export type ChatRole = 'user' | 'assistant' | 'notice' | 'run';
@@ -495,7 +494,8 @@ function validSuspended(value: SuspendedIntent[] | undefined): boolean {
 export class ChatStore {
 	private readonly directory: string;
 	private readonly file: string;
-	private synced = { digest: '', ids: new Set<string>() };
+	/** What this window last read or wrote: an unchanged file is not parsed and validated again (audit P13). */
+	private synced: { digest: string; ids: Set<string>; value?: ChatConversation } = { digest: '', ids: new Set<string>() };
 	constructor(directory: string) { this.directory = directory; this.file = path.join(directory, 'conversation.json'); }
 	/** Search archived conversations using bounded validated records, without loading their content into a prompt. */
 	async sessions(query = ''): Promise<Array<{ id: string; title: string; at: string; provider: NativeProvider }>> {
@@ -541,7 +541,7 @@ export class ChatStore {
 		try {
 			const stored = await this.read();
 			if (!stored) { this.synced = { digest: '', ids: new Set() }; return { conversation: empty, recovered: false }; }
-			this.remember(stored.raw, stored.value.messages);
+			this.remember(stored.raw, stored.value);
 			return { conversation: stored.value, recovered: false };
 		} catch { return { conversation: empty, recovered: await this.quarantine() }; }
 	}
@@ -576,13 +576,16 @@ export class ChatStore {
 		const conversationId = options.replace ? conversation.conversationId : stored?.value.conversationId ?? conversation.conversationId;
 		// Suspended requests follow the pending rule: another live window keeps its own, this window's list is authoritative for itself.
 		const suspended = options.replace ? conversation.suspended ?? [] : [...(stored?.value.suspended ?? []).filter(entry => entry.pid !== process.pid && !!entry.pid && processAlive(entry.pid)), ...(conversation.suspended ?? [])].slice(-MAX_SUSPENDED);
-		const value = { schemaVersion: 1, provider: conversation.provider, messages, ...(memory ? { memory } : {}), ...(pending.length ? { pending } : {}), ...(conversationId ? { conversationId } : {}), ...(suspended.length ? { suspended } : {}) };
-		await writeDurable(this.file, value, false, MAX_STATE_BYTES);
-		this.remember(JSON.stringify(value), messages);
+		const value: ChatConversation = { schemaVersion: 1, provider: conversation.provider, messages, ...(memory ? { memory } : {}), ...(pending.length ? { pending } : {}), ...(conversationId ? { conversationId } : {}), ...(suspended.length ? { suspended } : {}) };
+		const raw = JSON.stringify(value);
+		// Nothing persistent changed (a re-render, a repeated save): the file already holds exactly this (audit P13).
+		if (!stored || digestOf(raw) !== digestOf(stored.raw)) { await writeDurable(this.file, value, false, MAX_STATE_BYTES); }
+		this.remember(raw, value);
 		return messages;
 	}
-	private remember(raw: string, messages: readonly ChatMessage[]): void {
-		this.synced = { digest: digestOf(raw), ids: new Set(messages.map(message => message.id)) };
+	private remember(raw: string, value: ChatConversation): void {
+		// A private copy: callers keep and mutate the arrays they were given.
+		this.synced = { digest: digestOf(raw), ids: new Set(value.messages.map(message => message.id)), value: structuredClone(value) };
 	}
 	/** Validated stored conversation, undefined when absent; throws on unsafe or invalid state. */
 	private async read(): Promise<{ raw: string; value: ChatConversation } | undefined> {
@@ -595,6 +598,8 @@ export class ChatStore {
 			if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return undefined; }
 			throw error;
 		}
+		// The file this window last read or wrote, byte for byte: already validated, and never mutated by the callers of `read`.
+		if (this.synced.value && digestOf(raw) === this.synced.digest) { return { raw, value: structuredClone(this.synced.value) }; }
 		const value = JSON.parse(raw) as ChatConversation;
 		// Earlier builds of this branch stored one marker object instead of a list.
 		if (value?.pending && !Array.isArray(value.pending)) { value.pending = [value.pending as unknown as PendingOperation]; }
@@ -610,51 +615,3 @@ export class ChatStore {
 }
 
 function digestOf(raw: string): string { return createHash('sha256').update(raw).digest('hex'); }
-
-const LOCK_WAIT_MS = 5000;
-const LOCK_STALE_MS = 30000;
-/**
- * Cross-process mutual exclusion through an exclusively created file holding `<pid>:<token>`. Only the
- * owner deletes its lock; a lock is abandoned only when its owner process is gone. Waiting longer fails loudly.
- */
-export async function withFileLock<T>(lock: string, work: () => Promise<T>): Promise<T> {
-	const owner = process.pid + ':' + randomUUID();
-	const deadline = Date.now() + LOCK_WAIT_MS;
-	for (; ;) {
-		try { await fs.writeFile(lock, owner, { flag: 'wx', mode: 0o600 }); break; }
-		catch (error) {
-			const code = (error as NodeJS.ErrnoException).code;
-			// Windows reports a lock that its owner is still deleting as EPERM (delete pending), not EEXIST.
-			const deleting = code === 'EPERM' && process.platform === 'win32';
-			if (code !== 'EEXIST' && !deleting) { throw error; }
-			if (!deleting && await removeAbandonedLock(lock)) { continue; }
-			if (Date.now() > deadline) { throw deleting ? error : Error('HARNESS_CHAT_STATE_BUSY'); }
-			await new Promise(resolve => setTimeout(resolve, 15));
-		}
-	}
-	try { return await work(); }
-	finally { if (await fs.readFile(lock, 'utf8').catch(() => undefined) === owner) { await fs.rm(lock, { force: true }); } }
-}
-
-/**
- * Remove a lock whose owner process no longer exists (an unreadable owner falls back to LOCK_STALE_MS).
- * The lock is moved aside first and its content re-checked, so a fresh lock created meanwhile is restored.
- */
-async function removeAbandonedLock(lock: string): Promise<boolean> {
-	const content = await fs.readFile(lock, 'utf8').catch(() => undefined);
-	if (content === undefined) { return true; }
-	const pid = Number(content.split(':')[0]);
-	const age = await fs.stat(lock).then(stat => Date.now() - stat.mtimeMs, () => 0);
-	const live = Number.isSafeInteger(pid) && pid > 0 ? processAlive(pid) : age <= LOCK_STALE_MS;
-	if (live) { return false; }
-	const aside = lock + '.' + randomUUID() + '.abandoned';
-	try { await fs.rename(lock, aside); } catch { return false; }
-	if (await fs.readFile(aside, 'utf8').catch(() => undefined) !== content) {
-		// A live writer re-created the lock between the read and the move: hand it back (link fails if taken).
-		await fs.link(aside, lock).catch(() => undefined);
-		await fs.rm(aside, { force: true });
-		return false;
-	}
-	await fs.rm(aside, { force: true });
-	return true;
-}

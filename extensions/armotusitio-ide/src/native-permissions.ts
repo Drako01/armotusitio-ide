@@ -10,8 +10,7 @@
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { withFileLock } from './native-chat.ts';
-import { safeStorage } from './native-worktree-checkpoint.ts';
+import { safeStorage, withFileLock } from './native-durable-fs.ts';
 import type { NoRememberReason, PermissionDecision, PermissionPreset, PermissionRequest, PermissionSource, PermissionVerdict } from './native-permissions-types.ts';
 
 export interface PermissionSet {

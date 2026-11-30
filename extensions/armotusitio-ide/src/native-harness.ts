@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /* Native, project-independent Harness service owned by ArmoTuSitio IDE. */
+import { processAlive, writeFileDurable } from './native-durable-fs.ts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -11,7 +12,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { redactSecrets } from './native-redact.ts';
 import { fingerprintEvidence, evidenceKey, saveEvidenceMetadata, readEvidenceMetadata, type EvidenceFingerprint } from './native-evidence.ts';
 import { inspectHarnessAuthority } from './native-authority.ts';
-import { processAlive, resolveNativeCommand } from './native-runtime.ts';
+import { resolveNativeCommand } from './native-runtime.ts';
 import { acquireSharedExecutionFence, type SharedExecutionFence } from './native-shared-fence.ts';
 import { offlineSandboxInvocation, OFFLINE_SANDBOX_POLICIES, type OfflineSandboxPolicy } from './native-os-sandbox.ts';
 import { adaptiveWorkerBudget, sampleHostLoad } from './native-performance.ts';
@@ -77,9 +78,7 @@ function redact(value: string): string {
 async function writeAtomic(file: string, value: unknown): Promise<void> {
 	const payload = JSON.stringify(value, null, 2);
 	if (Buffer.byteLength(payload) > MAX_STATE_BYTES) { throw Error('HARNESS_STATE_TOO_LARGE'); }
-	const tmp = `${file}.${randomUUID()}.tmp`;
-	try { await fs.writeFile(tmp, payload, { flag: 'wx', mode: 0o600 }); await fs.rename(tmp, file); }
-	finally { await fs.rm(tmp, { force: true }); }
+	await writeFileDurable(file, payload);
 }
 async function contained(root: string, cwd = '.'): Promise<string> {
 	if (path.isAbsolute(cwd)) { throw Error('HARNESS_PATH_ABSOLUTE'); }

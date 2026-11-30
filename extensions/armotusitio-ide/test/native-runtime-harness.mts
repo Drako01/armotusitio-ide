@@ -23,7 +23,7 @@ import { parseApprovalDraft, type ApprovalDraft } from '../src/native-approval.t
 import type { ApprovalAnswer } from '../src/native-permissions-types.ts';
 import { openToolChannel } from '../src/native-tool-server.ts';
 import { projectPermissionsDigest } from '../src/native-run-integrity.ts';
-import { processAlive } from '../src/native-runtime.ts';
+import { processAlive } from '../src/native-durable-fs.ts';
 import type { RunnerConfig } from '../src/ats-runner.ts';
 import { ApprovalBroker } from '../src/runtime/approval-broker.ts';
 import { repoFingerprint } from '../src/native-git-tools.ts';

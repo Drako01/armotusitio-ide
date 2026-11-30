@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto';
 import { globPattern } from './native-goal.ts';
 import { LockedJson } from './native-locked-json.ts';
 import { redactSecrets } from './native-redact.ts';
-import { safeStorage } from './native-worktree-checkpoint.ts';
+import { safeStorage } from './native-durable-fs.ts';
 
 export interface Decision {
 	id: string;
