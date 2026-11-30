@@ -5,21 +5,21 @@
 'use strict';
 const { revealTask } = require('./workflow.ts');
 
-function toolsUi(ide) {
+function toolsUi(ide: HostData) {
 	const project = document.getElementById('tool-project') as HTMLSelectElement;
 	const choice = document.getElementById('tool-choice') as HTMLSelectElement;
 	const task = document.getElementById('tool-task') as HTMLInputElement;
 	const host = document.getElementById('tool-host') as HTMLSelectElement;
 	const run = document.getElementById('tool-run') as HTMLButtonElement;
-	const result = document.getElementById('tool-result');
-	let latest, displayed;
-	function selected() { return latest?.projects.find(item => item.root === project.value)?.tools.find(tool => tool.id === choice.value); }
+	const result = document.getElementById('tool-result')!;
+	let latest: HostData, displayed: HostData;
+	function selected() { return latest?.projects.find((item: HostData) => item.root === project.value)?.tools.find((tool: HostData) => tool.id === choice.value); }
 	function change() {
 		const tool = selected();
-		document.getElementById('tool-description').textContent = tool?.description || '';
-		document.getElementById('tool-task-label').hidden = tool?.input !== 'task';
+		document.getElementById('tool-description')!.textContent = tool?.description || '';
+		document.getElementById('tool-task-label')!.hidden = tool?.input !== 'task';
 		task.required = tool?.input === 'task';
-		document.getElementById('tool-host-label').hidden = tool?.input !== 'host';
+		document.getElementById('tool-host-label')!.hidden = tool?.input !== 'host';
 		run.disabled = !latest?.trusted || !tool || latest.toolResult?.running === true;
 	}
 	function options(select: HTMLSelectElement, rows: Array<[string, string]>) {
@@ -28,31 +28,31 @@ function toolsUi(ide) {
 		select.replaceChildren(...rows.map(([id, title]) => { const option = document.createElement('option'); option.value = id; option.textContent = title; return option; }));
 		if (rows.some(([id]) => id === value)) { select.value = value; }
 	}
-	let toolSignature;
+	let toolSignature: string | undefined;
 	function tools() {
-		const all = latest?.projects.find(item => item.root === project.value)?.tools || [];
+		const all = latest?.projects.find((item: HostData) => item.root === project.value)?.tools || [];
 		const signature = JSON.stringify(all);
 		if (signature !== toolSignature) {
 			toolSignature = signature;
 			const value = choice.value; choice.replaceChildren();
-			for (const group of [...new Set<string>(all.map(tool => tool.group))]) {
+			for (const group of [...new Set<string>(all.map((tool: HostData) => tool.group))]) {
 				const section = document.createElement('optgroup'); section.label = latest.labels.toolGroups[group];
-				for (const tool of all.filter(tool => tool.group === group)) { const option = document.createElement('option'); option.value = tool.id; option.textContent = tool.title; section.append(option); }
+				for (const tool of all.filter((tool: HostData) => tool.group === group)) { const option = document.createElement('option'); option.value = tool.id; option.textContent = tool.title; section.append(option); }
 				choice.append(section);
 			}
-			if (all.some(tool => tool.id === value)) { choice.value = value; }
+			if (all.some((tool: HostData) => tool.id === value)) { choice.value = value; }
 		}
 		change();
 	}
 	project.addEventListener('change', tools); choice.addEventListener('change', change);
-	document.getElementById('native-tools').addEventListener('submit', event => {
+	document.getElementById('native-tools')!.addEventListener('submit', event => {
 		event.preventDefault();
 		if (!(event.target as HTMLFormElement).reportValidity() || run.disabled) { return; }
 		ide.postMessage({ action: 'invokeTool', root: project.value, tool: choice.value, task: task.value.trim(), host: host.value });
 	});
-	return state => {
+	return (state: HostData) => {
 		latest = state;
-		options(project, state.projects.filter(item => item.tools.length).map(item => [item.root, item.name])); tools();
+		options(project, state.projects.filter((item: HostData) => item.tools.length).map((item: HostData) => [item.root, item.name])); tools();
 		if (displayed === JSON.stringify([state.toolResult, state.trusted])) { return; }
 		displayed = JSON.stringify([state.toolResult, state.trusted]); result.replaceChildren();
 		if (!state.toolResult) { return; }
@@ -65,7 +65,7 @@ function toolsUi(ide) {
 			const rows = document.createElement('div'); result.append(rows);
 			const renderRows = () => {
 				rows.replaceChildren();
-				for (const item of state.toolResult.rows.filter(item => `${item.id} ${item.domain}`.toLowerCase().includes(search.value.toLowerCase()))) {
+				for (const item of state.toolResult.rows.filter((item: HostData) => `${item.id} ${item.domain}`.toLowerCase().includes(search.value.toLowerCase()))) {
 					const row = document.createElement('div'); row.className = 'task-row';
 					const title = document.createElement('strong'); title.textContent = item.id;
 					const detail = document.createElement('span'); detail.className = 'muted'; detail.textContent = `${state.labels.workflow[item.domain] || item.domain} \u00b7 ${item.state === 'active' ? state.labels.toolRegisteredActive : state.labels.states[item.state] || item.state}`;
@@ -81,7 +81,7 @@ function toolsUi(ide) {
 			const pre = document.createElement('pre'); pre.className = 'tool-output'; pre.textContent = state.toolResult.text;
 			try {
 				const data = JSON.parse(state.toolResult.text);
-				const render = (parent, value, depth = 0) => {
+				const render = (parent: HostData, value: HostData, depth = 0) => {
 					if (value === null || typeof value !== 'object') { const text = document.createElement('span'); text.textContent = String(value ?? '\u2014'); parent.append(text); return; }
 					if (depth > 4) { const text = document.createElement('pre'); text.className = 'tool-output'; text.textContent = JSON.stringify(value, null, 2); parent.append(text); return; }
 					for (const [key, item] of Object.entries(value)) {

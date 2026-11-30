@@ -11,7 +11,7 @@ const { parseMarkdown, parseInline, highlightCode } = require('./markdown.ts');
 const { createSuggest } = require('./composer-suggest.ts');
 
 const { safeChatDraft } = require('../src/native-chat-draft.ts');
-const app = document.getElementById('app');
+const app = document.getElementById('app')!;
 let L: any = null;
 let state: any = null;
 const rendered = new Map<string, HTMLElement>();
@@ -28,7 +28,7 @@ function el(tag: string, className?: string, text?: string): HTMLElement {
 	return node;
 }
 function format(template: string, ...args: string[]): string { return template.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)] ?? ''); }
-function providerName(provider: string): string { return provider === 'claude' ? L.claude : L.codex; }
+function providerName(provider: string | undefined): string { return provider === 'claude' ? L.claude : L.codex; }
 const providerStatusSymbols: Record<string, string> = { ready: '\u2713', unauthenticated: '!', unavailable: '\u00d7', incompatible: '\u2260', unknown: '?', checking: '\u2026' };
 const mcpStatusSymbols: Record<string, string> = { connected: providerStatusSymbols.ready, disconnected: providerStatusSymbols.unavailable, error: providerStatusSymbols.unavailable, checking: providerStatusSymbols.checking };
 /** Simple Icons v15.0.0 (CC0); OpenAI and Claude trademarks belong to their respective owners. */
@@ -134,7 +134,7 @@ function shell(): void {
 	rendered.clear();
 	const header = el('header', 'topbar');
 	const brand = el('div', 'brand');
-	const logo = document.createElement('img'); logo.src = app.dataset.logo; logo.alt = ''; logo.width = 24; logo.height = 24;
+	const logo = document.createElement('img'); logo.src = app.dataset.logo ?? ''; logo.alt = ''; logo.width = 24; logo.height = 24;
 	const titles = el('div', 'brand-text');
 	titles.append(el('h1', undefined, L.title));
 	const project = el('select', 'project-select') as HTMLSelectElement; project.id = 'project'; project.setAttribute('aria-label', L.project);
@@ -273,7 +273,7 @@ function shell(): void {
 	// An unsent message survives the view being hidden or reloaded. Text that looks like a credential is never kept.
 	if (state?.project?.id) { input.value = projectDraft(state.project.id); requestAnimationFrame(autosize); }
 	input.addEventListener('input', () => retainDraft(input.value));
-	suggest = createSuggest(input, form, message => api.postMessage(message), { commands: L.commandsLabel, files: L.filesLabel, commandList: L.commandList });
+	suggest = createSuggest(input, form, (message: HostData) => api.postMessage(message), { commands: L.commandsLabel, files: L.filesLabel, commandList: L.commandList });
 	input.addEventListener('keydown', event => {
 		if (suggest.key(event)) { event.preventDefault(); return; }
 		// Esc stops the running task, as in Claude and Codex; the suggestion list and popovers close first.
@@ -353,7 +353,7 @@ function drawStagedFiles(): void {
 }
 function autosize(): void { const input = document.getElementById('prompt') as HTMLTextAreaElement; input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight, 240) + 'px'; }
 function toggle(id: string, trigger: HTMLElement): void {
-	const panel = document.getElementById(id); const open = panel.hidden;
+	const panel = document.getElementById(id)!; const open = panel.hidden;
 	closePopovers();
 	panel.hidden = !open; trigger.setAttribute('aria-expanded', String(open));
 	if (open) { (panel.querySelector('button') as HTMLElement)?.focus(); }
@@ -404,14 +404,14 @@ function quotaLine(window: { id: string; label: string; usedPercent: number; res
 }
 /** Shows the shortest window of the active provider, the others in the tooltip; hidden when the provider reported nothing. */
 function renderQuota(provider: string | undefined): void {
-	const node = document.getElementById('quota');
-	const windows = ((provider && state.chat?.quota?.[provider]?.windows) || []).filter(window => !window.resetsAt || window.resetsAt * 1000 > Date.now());
+	const node = document.getElementById('quota')!;
+	const windows = ((provider && state.chat?.quota?.[provider]?.windows) || []).filter((window: HostData) => !window.resetsAt || window.resetsAt * 1000 > Date.now());
 	node.hidden = !windows.length;
 	if (!windows.length) { return; }
-	const level = quotaLevel(Math.min(...windows.map(window => 100 - window.usedPercent)));
+	const level = quotaLevel(Math.min(...windows.map((window: HostData) => 100 - window.usedPercent)));
 	node.dataset.level = level;
-	node.querySelector('.quota-icon').textContent = level === 'critical' ? '\u2716' : level === 'warn' ? '\u26a0' : '\u25cf';
-	node.querySelector('.quota-text').textContent = quotaLine(windows[0]);
+	node.querySelector('.quota-icon')!.textContent = level === 'critical' ? '\u2716' : level === 'warn' ? '\u26a0' : '\u25cf';
+	node.querySelector('.quota-text')!.textContent = quotaLine(windows[0]);
 	const detail = windows.map(quotaLine).join('\n');
 	const text = format(L.quotaTitle, providerName(provider), detail) + (level === 'ok' ? '' : '\n' + L.quotaLevel[level]);
 	node.title = text; node.setAttribute('aria-label', text.replace(/\n/g, '. '));
@@ -420,7 +420,7 @@ function renderQuota(provider: string | undefined): void {
 // ---------------------------------------------------------------- header state
 function renderHeader(): void {
 	const select = document.getElementById('project') as HTMLSelectElement;
-	const name = document.getElementById('project-name');
+	const name = document.getElementById('project-name')!;
 	select.textContent = '';
 	for (const project of state.projects) { const option = el('option', undefined, project.name) as HTMLOptionElement; option.value = project.id; select.append(option); }
 	if (state.project) { select.value = state.project.id; }
@@ -430,13 +430,13 @@ function renderHeader(): void {
 	(document.getElementById('sandbox-full') as HTMLInputElement).checked = !!state.codexFullAccess;
 	(document.getElementById('sandbox-switch') as HTMLElement).hidden = state.chat?.provider !== 'codex';
 	const selected = state.chat?.provider;
-	document.getElementById('provider-identity').textContent = selected ? providerName(selected) : L.provider;
+	document.getElementById('provider-identity')!.textContent = selected ? providerName(selected) : L.provider;
 	for (const button of document.querySelectorAll<HTMLButtonElement>('.provider-option')) {
-		const provider = button.dataset.provider; const info = state.providers[provider] || { status: 'unknown' };
+		const provider = button.dataset.provider; const info = (provider && state.providers[provider]) || { status: 'unknown' };
 		button.setAttribute('aria-checked', String(provider === selected)); button.tabIndex = provider === selected ? 0 : -1;
 		button.disabled = !state.chat;
 		button.dataset.status = info.status;
-		button.querySelector('.provider-status').textContent = providerStatusSymbols[info.status] ?? '?';
+		button.querySelector('.provider-status')!.textContent = providerStatusSymbols[info.status] ?? '?';
 		button.title = providerName(provider) + ' \u00b7 ' + (L.providerStatus[info.status] || info.status) + (info.version ? ' \u00b7 v' + info.version : '');
 		button.setAttribute('aria-label', button.title);
 	}
@@ -444,13 +444,13 @@ function renderHeader(): void {
 	renderAccount(selected);
 	renderEffort(selected);
 	renderQuota(selected);
-	const mcp = state.mcp; const pill = document.getElementById('mcp-pill');
+	const mcp = state.mcp; const pill = document.getElementById('mcp-pill')!;
 	pill.dataset.state = mcp.state;
-	pill.querySelector('.mcp-label').textContent = L.mcp;
-	pill.querySelector('.mcp-status').textContent = mcpStatusSymbols[mcp.state] ?? providerStatusSymbols.unknown;
+	pill.querySelector('.mcp-label')!.textContent = L.mcp;
+	pill.querySelector('.mcp-status')!.textContent = mcpStatusSymbols[mcp.state] ?? providerStatusSymbols.unknown;
 	pill.title = L.mcp + ' \u00b7 ' + (L.mcpState[mcp.state] || mcp.state);
 	pill.setAttribute('aria-label', pill.title);
-	const details = document.getElementById('mcp-details'); details.textContent = '';
+	const details = document.getElementById('mcp-details')!; details.textContent = '';
 	details.append(el('h2', undefined, L.mcp + ' \u00b7 ' + L.mcpState[mcp.state]));
 	const facts = el('dl', 'facts');
 	const fact = (term: string, value: string) => { facts.append(el('dt', undefined, term), el('dd', undefined, value)); };
@@ -562,8 +562,8 @@ function updatePlanCards(): void {
 	for (const card of document.querySelectorAll<HTMLElement>('.plan-card')) {
 		const latest = current && card.dataset.messageId === current.messageId;
 		card.classList.toggle('superseded', !latest);
-		const verification = card.querySelector('.plan-verification'); verification.textContent = '';
-		const footer = card.querySelector('.plan-footer'); footer.textContent = '';
+		const verification = card.querySelector('.plan-verification')!; verification.textContent = '';
+		const footer = card.querySelector('.plan-footer')!; footer.textContent = '';
 		if (!latest) { footer.append(el('p', 'muted', L.superseded)); continue; }
 		verification.append(el('h4', undefined, L.planVerification));
 		if (state.chat.verification.length) {
@@ -727,7 +727,7 @@ function runSummary(run: any, messageId: string): HTMLElement {
 function updateRunActions(): void {
 	const current = state.chat?.run;
 	for (const box of document.querySelectorAll<HTMLElement>('.run-summary')) {
-		const actions = box.querySelector('.run-actions'); actions.textContent = '';
+		const actions = box.querySelector('.run-actions')!; actions.textContent = '';
 		if (!current || box.dataset.messageId !== current.messageId) { continue; }
 		if (current.continuable) {
 			const resume = el('button', 'approve', L.continueRun) as HTMLButtonElement; resume.type = 'button';
@@ -787,9 +787,9 @@ function messageNode(message: any): HTMLElement {
 	return node;
 }
 function renderThread(): void {
-	const thread = document.getElementById('thread');
+	const thread = document.getElementById('thread')!;
 	const messages = state.chat?.messages ?? [];
-	const ids = new Set(messages.map(message => message.id));
+	const ids = new Set(messages.map((message: HostData) => message.id));
 	if ([...rendered.keys()].some(id => !ids.has(id))) { thread.textContent = ''; rendered.clear(); }
 	for (const message of messages) {
 		if (rendered.has(message.id)) { continue; }
@@ -815,14 +815,14 @@ function renderStreaming(thread: HTMLElement): void {
 	}
 	// Always last, after any message added meanwhile; redrawn only when the text changed.
 	if (thread.lastElementChild !== node) { thread.append(node); }
-	const body = node.querySelector<HTMLElement>('.streaming-body');
+	const body = node.querySelector<HTMLElement>('.streaming-body')!;
 	if (body.dataset.text !== partial) { body.dataset.text = partial; body.textContent = ''; body.append(markdown(partial)); }
 }
 /** Rebuilt only when what it shows changes, so a progress update never takes focus from a button. */
 function updateRunFiles(): void {
-	const messages = new Map<string, any>((state.chat?.messages ?? []).map(message => [message.id, message]));
+	const messages = new Map<string, any>((state.chat?.messages ?? []).map((message: HostData) => [message.id, message]));
 	for (const box of document.querySelectorAll<HTMLElement>('.run-summary')) {
-		const slot = box.querySelector<HTMLElement>('.run-files-slot'); const message = messages.get(box.dataset.messageId);
+		const slot = box.querySelector<HTMLElement>('.run-files-slot'); const message = messages.get(box.dataset.messageId ?? '');
 		if (!slot || !message) { continue; }
 		const current = state.chat.run;
 		const signature = JSON.stringify([message.run.reverted, message.run.outcome?.diff?.count, current?.messageId === message.id && current.discardable]);
@@ -835,7 +835,7 @@ function updateRunFiles(): void {
 	}
 }
 function renderEmpty(): void {
-	const empty = document.getElementById('empty'); empty.textContent = '';
+	const empty = document.getElementById('empty')!; empty.textContent = '';
 	const show = !!state.chat && !state.chat.messages.length && !state.chat.activity;
 	empty.hidden = !show;
 	if (!show) { return; }
@@ -853,13 +853,13 @@ let announced = '';
 function announce(activity: any): void {
 	const queued = state?.chat?.queue?.length ? '. ' + format(L.queued, String(state.chat.queue.length)) : '';
 	const phase = !activity ? '' : (activity.kind === 'thinking' ? format(L.thinking, providerName(activity.provider))
-		: [L.stage[activity.stage], ...(activity.gates || []).filter(gate => gate.status !== 'pending').map(gate => gate.id + ': ' + (L.gate[gate.status] || gate.status))].join('. ')) + queued;
+		: [L.stage[activity.stage], ...(activity.gates || []).filter((gate: HostData) => gate.status !== 'pending').map((gate: HostData) => gate.id + ': ' + (L.gate[gate.status] || gate.status))].join('. ')) + queued;
 	if (phase === announced) { return; }
 	announced = phase;
-	document.getElementById('announcer').textContent = phase || L.idle;
+	document.getElementById('announcer')!.textContent = phase || L.idle;
 }
 function renderActivity(): void {
-	const box = document.getElementById('activity');
+	const box = document.getElementById('activity')!;
 	// Keep the reader's place in the timeline across rebuilds: follow the newest step only when already at the end.
 	const before = box.querySelector<HTMLElement>('.steps');
 	const following = !before || before.scrollHeight - before.scrollTop - before.clientHeight < 24;
@@ -925,7 +925,7 @@ function renderActivity(): void {
 let renderedApprovals = '';
 /** One keyboard-reachable card per pending tool approval. Rebuilt only when the set changes, so progress updates never steal focus. */
 function renderApprovals(): void {
-	const box = document.getElementById('approvals');
+	const box = document.getElementById('approvals')!;
 	const pending: any[] = state.chat?.approvals ?? [];
 	const questions: any[] = state.chat?.questions ?? [];
 	const key = [...pending, ...questions].map(item => item.id).join(',');
@@ -957,14 +957,14 @@ function renderApprovals(): void {
 	}
 	for (const item of questions) { box.append(questionCard(item)); }
 	if (pending.length || questions.length) {
-		document.getElementById('announcer').textContent = pending.length ? pending[0].title : questions[0].questions[0].question;
+		document.getElementById('announcer')!.textContent = pending.length ? pending[0].title : questions[0].questions[0].question;
 		(box.querySelector('button, input') as HTMLElement | null)?.focus();
 	}
 }
 let renderedGoals = '';
 /** One card per live goal: project and objective, state, pending questions, and pause/stop that act at the next safe point. */
 function renderGoals(): void {
-	const box = document.getElementById('goals');
+	const box = document.getElementById('goals')!;
 	const goals: any[] = Array.isArray(state?.goals) ? state.goals : [];
 	const key = goals.map(goal => goal.id + ':' + goal.status + ':' + (goal.questions?.length ?? 0)).join(',');
 	if (key === renderedGoals) { return; }
@@ -1023,7 +1023,7 @@ function closeCheckpoints(): void {
 }
 /** Tool checkpoints grouped by turn, oldest tool first: what each file did, whether it can be restored, its diff. */
 function renderCheckpoints(items: any[]): void {
-	const box = document.getElementById('checkpoints');
+	const box = document.getElementById('checkpoints')!;
 	box.textContent = ''; box.hidden = false;
 	const head = el('div', 'approval-actions');
 	const title = el('h2', 'approval-title', L.checkpoints); title.id = 'checkpoints-title'; title.tabIndex = -1;
@@ -1115,12 +1115,12 @@ function renderComposer(): void {
 	const stop = document.getElementById('stop') as HTMLButtonElement;
 	stop.hidden = !running; stop.disabled = !!state.chat?.activity?.cancelling;
 	stop.textContent = state.chat?.activity?.cancelling ? L.cancelling : L.cancel; stop.title = L.stopHint;
-	document.getElementById('composer-hint').textContent = running ? L.keyboardBusy : L.keyboard;
+	document.getElementById('composer-hint')!.textContent = running ? L.keyboardBusy : L.keyboard;
 	// The host ignores a reset while a task runs: the button says so instead of doing nothing.
 	const fresh = document.getElementById('new-chat') as HTMLButtonElement;
 	fresh.disabled = !state.chat || running; fresh.title = running ? L.newChatBusy : L.newChat;
 	const context = state.chat?.context;
-	const gauge = document.getElementById('context-gauge');
+	const gauge = document.getElementById('context-gauge')!;
 	const reading = context && context.provider === state.chat.provider && context.window > 0 ? Math.min(100, Math.round(context.used * 100 / context.window)) : undefined;
 	gauge.hidden = reading === undefined;
 	if (reading !== undefined) {
@@ -1137,13 +1137,13 @@ function renderComposer(): void {
 	(document.getElementById('prompt') as HTMLTextAreaElement).disabled = !state.chat;
 	const mic = document.getElementById('dictate') as HTMLButtonElement | null;
 	if (mic) { mic.disabled = !state.chat; }
-	document.getElementById('composer').setAttribute('aria-busy', String(running));
-	const banner = document.getElementById('banner');
+	document.getElementById('composer')!.setAttribute('aria-busy', String(running));
+	const banner = document.getElementById('banner')!;
 	const text = !state.project ? L.noProject : !state.trusted ? L.untrusted : state.chat && !state.chat.writer ? L.hybrid : '';
 	banner.textContent = text; banner.hidden = !text;
 }
 function render(): void {
-	const log = document.getElementById('log');
+	const log = document.getElementById('log')!;
 	const pinned = log.scrollHeight - log.scrollTop - log.clientHeight < 120;
 	renderHeader(); renderThread(); renderEmpty(); renderApprovals(); renderGoals(); renderSuspended(); renderActivity(); renderComposer();
 	if (pinned) { log.scrollTop = log.scrollHeight; }

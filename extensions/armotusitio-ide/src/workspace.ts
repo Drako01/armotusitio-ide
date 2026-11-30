@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 'use strict';
-import type { Host } from './native-harness-services.ts';
+import type { VsCode } from './host-types.ts';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { randomUUID, createHash } from 'node:crypto';
@@ -19,7 +19,7 @@ export interface WorkspaceRuntime {
 }
 
 /** Connect the webview to native lifecycle actions; never accept commands or filesystem paths from it. */
-export function createWorkspace(vscode: Host, context: any, controller: any, projects: any, runtime: WorkspaceRuntime = { HarnessWorkflow: DefaultWorkflow, nativeRun: defaultNativeRun }) {
+export function createWorkspace(vscode: VsCode, context: any, controller: any, projects: any, runtime: WorkspaceRuntime = { HarnessWorkflow: DefaultWorkflow, nativeRun: defaultNativeRun }) {
 	const { HarnessWorkflow, nativeRun } = runtime;
 	const t = (message: any) => vscode.l10n.t(message);
 	const output = vscode.window.createOutputChannel('ArmotuSitio Harness');
@@ -43,7 +43,7 @@ export function createWorkspace(vscode: Host, context: any, controller: any, pro
 			for (const entry of workflow.all()) {
 				const previous = previousPhases.get(entry.id); previousPhases.set(entry.id, entry.phase);
 				const identity = `${entry.id}/${entry.progress?.attempt || 0}/${entry.phase}`;
-				const mode = vscode.workspace.getConfiguration('atsHarness', vscode.Uri?.file(entry.project)).get('notifications', 'errors');
+				const mode = vscode.workspace.getConfiguration('atsHarness', vscode.Uri?.file(entry.project)).get<string>('notifications', 'errors');
 				if (entry.origin === 'ide' && previous && previous !== entry.phase && ['completed', 'failed', 'cancelled'].includes(entry.phase) && !terminalNotices.has(identity)) {
 					terminalNotices.add(identity);
 					if (mode === 'always' && (!preferences.focus || entry.phase === 'failed') || mode === 'errors' && entry.phase === 'failed') {
@@ -175,7 +175,7 @@ export function createWorkspace(vscode: Host, context: any, controller: any, pro
 				if (!project?.profile.workflow || !allowed(project.profile)) { throw new Error('HARNESS_WORKSPACE'); }
 				if (project.profile.id === 'project-native' && !projectConnections.has(project.profile.root)) {
 					const connect = t('Conectar Harness del proyecto');
-					if (await vscode.window.showWarningMessage(`${t('Se ejecutar\u00e1 la entrada del Harness de este proyecto para comprobar su contrato. Revis\u00e1 su c\u00f3digo antes de continuar.')}\n${project.profile.root}\n${project.profile.authority?.entry || ''} capabilities`, { modal: true }, connect) !== connect || !allowed(project.profile)) { return true; }
+					if (await vscode.window.showWarningMessage(t('Se ejecutar\u00e1 la entrada del Harness de este proyecto para comprobar su contrato. Revis\u00e1 su c\u00f3digo antes de continuar.') + '\n' + [project.profile.root, (project.profile.authority?.entry || '') + ' capabilities'].join('\n'), { modal: true }, connect) !== connect || !allowed(project.profile)) { return true; }
 					projectConnections.add(project.profile.root);
 				}
 				if (message.action === 'diagnoseProject') {
@@ -209,7 +209,8 @@ export function createWorkspace(vscode: Host, context: any, controller: any, pro
 						const name = await vscode.window.showInputBox({ title: t('Guardar plantilla local'), prompt: t('Nombre de la plantilla. El texto se guarda en el almacenamiento privado de este workspace.'), validateInput: (value: any) => value.trim().length > 0 && value.length <= 80 && redact(value) === value ? undefined : t('Ingres\u00e1 un nombre breve sin credenciales.') });
 						if (name && allowed(project.profile)) { const id = randomUUID(); await fs.mkdir(directory, { recursive: true }); await fs.writeFile(path.join(directory, id + '.txt'), message.text, { flag: 'wx', mode: 0o600 }); await context.workspaceState.update('atsHarness.templates.v1', [...rows, { id, name }]); }
 					} else {
-						const selected = await vscode.window.showQuickPick(rows.map((row: any) => ({ label: row.name, id: row.id })), { title: t('Usar una plantilla local') });
+						const choices: Array<{ label: string; id: string }> = rows.map((row: any) => ({ label: row.name, id: row.id }));
+						const selected = await vscode.window.showQuickPick(choices, { title: t('Usar una plantilla local') });
 						if (selected && rows.some((row: any) => row.id === selected.id) && allowed(project.profile)) { await controller.openTask(await fs.readFile(path.join(directory, selected.id + '.txt'), 'utf8')); }
 					}
 					return true;
@@ -312,7 +313,7 @@ export function createWorkspace(vscode: Host, context: any, controller: any, pro
 				// Every failure offers a concrete next step: the native diagnosis or the redacted output.
 				const diagnose = t('Diagn\u00f3stico'), details = t('Ver detalles');
 				const root = typeof message.root === 'string' && message.action !== 'diagnoseProject' ? message.root : undefined;
-				void Promise.resolve(vscode.window.showErrorMessage(label, ...(root ? [diagnose] : []), details)).then(selected => selected === details ? output.show(true) : selected === diagnose ? bridge.receive({ action: 'diagnoseProject', root }) : undefined).catch(() => undefined);
+				void Promise.resolve(vscode.window.showErrorMessage(label, ...(root ? [diagnose] : []), details)).then(async selected => { if (selected === details) { output.show(true); } else if (selected === diagnose) { await bridge.receive({ action: 'diagnoseProject', root }); } }).catch(() => undefined);
 			}
 			controller.refresh();
 			return true;

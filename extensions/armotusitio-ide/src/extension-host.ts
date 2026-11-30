@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /** The legacy Harness controller of the activity bar, built from injected modules so it runs outside the extension host in tests (audit P07.1b). */
-import type { Host } from './native-harness-services.ts';
+import type { VsCode } from './host-types.ts';
 import type { detect, command, validatePlan } from './core.ts';
 import type { register as registerIntegrations } from './integrations.ts';
 import type { registerHome } from './home.ts';
@@ -32,27 +32,41 @@ export interface ExtensionModules {
 	readonly createActivityFeed: typeof createActivityFeed;
 }
 
-/** Build the extension lifecycle over the given host API, modules and clock. `vscode` stays loosely typed until P08.4 types this legacy controller. */
-export function createExtension(vscode: Host, modules: ExtensionModules, clock: DateConstructor = Date): { activate(context: any): void } {
+/** Build the extension lifecycle over the given host API, modules and clock. */
+export function createExtension(vscode: VsCode, modules: ExtensionModules, clock: DateConstructor = Date): { activate(context: any): void } {
 	const { detect, command, validatePlan, registerIntegrations, registerHome, registerActivity, registerMcp, registerChat, readProvider, selectProvider, registerNativeHarness, createActivityFeed } = modules;
 	const repeatActions = ['check', 'verify', 'test'];
-
-	async function projects() {
-		if (!vscode.workspace.getConfiguration('atsHarness').get('enabled', true)) { return []; }
-		const all = await Promise.all((vscode.workspace.workspaceFolders || []).map(async (folder: any) => ({ folder, profile: await detect(folder.uri.fsPath) })));
-		return all.filter(item => item.profile);
+	type Profile = NonNullable<Awaited<ReturnType<typeof detect>>>;
+	/** A workspace folder with a detected Harness profile. */
+	type Project = { folder: import('vscode').WorkspaceFolder; profile: Profile };
+	/** A node of the Harness view; the extra fields tell a click which project, native task or workflow entry it belongs to. */
+	class HarnessItem extends vscode.TreeItem {
+		project?: Project;
+		nativeProject?: unknown;
+		advanced?: boolean;
+		workflowEntry?: unknown;
 	}
-	async function selectProject(uri = undefined) {
+	/** The plain text of a tree item's label, for command titles. */
+	/** Titles of the native Harness actions in the view. */
+	const nativeLabels = (): Record<string, string> => ({ nativeConfigure: vscode.l10n.t('Configurar Harness'), nativeNewTask: vscode.l10n.t('Nueva tarea local'), nativeRunTask: vscode.l10n.t('Ejecutar tarea local'), nativeStatus: vscode.l10n.t('Planes e historial'), nativeSupport: vscode.l10n.t('Diagn\u00f3sticos y evidencias'), nativeCancel: vscode.l10n.t('Cancelar tarea local'), nativeReconcile: vscode.l10n.t('Reconciliar estado') });
+	const labelText = (item: import('vscode').TreeItem): string => typeof item.label === 'string' ? item.label : item.label?.label ?? '';
+
+	async function projects(): Promise<Project[]> {
+		if (!vscode.workspace.getConfiguration('atsHarness').get('enabled', true)) { return []; }
+		const all = await Promise.all((vscode.workspace.workspaceFolders || []).map(async folder => ({ folder, profile: await detect(folder.uri.fsPath) })));
+		return all.filter((item): item is Project => !!item.profile);
+	}
+	async function selectProject(uri?: string): Promise<Project | undefined> {
 		const all = await projects(); if (uri) { return all.find(x => x.folder.uri.toString() === uri); }
 		if (all.length === 1) { return all[0]; }
-		return (await vscode.window.showQuickPick(all.map(x => ({ label: x.profile.name, description: x.profile.root, project: x })), { placeHolder: 'Select project' }))?.project;
+		return (await vscode.window.showQuickPick(all.map(x => ({ label: x.profile.name, description: x.profile.root, project: x })), { placeHolder: vscode.l10n.t('Eleg\u00ed el proyecto') }))?.project;
 	}
 	class Controller {
 		nativeProjects = async (): Promise<any[]> => [];
 		nativeRunning = () => 0;
 		jobs = new Map();
 		launching = new Set();
-		events = new vscode.EventEmitter();
+		events = new vscode.EventEmitter<void>();
 		onDidChangeTreeData = this.events.event;
 		history;
 		progress: any[] = [];
@@ -97,59 +111,60 @@ export function createExtension(vscode: Host, modules: ExtensionModules, clock: 
 		getTreeItem(item: any) { return item; }
 		async getChildren(element: any) {
 			if (!element) {
-				const all = await projects(); const native = await this.nativeProjects?.() || []; const bundled = native.map(project => { const item = new vscode.TreeItem(project.name, vscode.TreeItemCollapsibleState.Expanded); item.nativeProject = project; item.description = vscode.l10n.t('Harness incluido en el IDE'); item.iconPath = new vscode.ThemeIcon('repo'); return item; }); return all.length || bundled.length ? await Promise.all(all.map(async project => { const item = new vscode.TreeItem(project.profile.name, vscode.TreeItemCollapsibleState.Expanded); item.project = project; item.contextValue = 'atsHarness.project'; item.iconPath = new vscode.ThemeIcon('repo'); item.description = (await this.getProvider(project.profile)).label; return item; })).then(items => [...items, ...bundled]) : [new vscode.TreeItem(vscode.l10n.t('Abr\u00ed una carpeta para configurar su Harness.'))];
+				const all = await projects(); const native = await this.nativeProjects?.() || []; const bundled = native.map(project => { const item = new HarnessItem(project.name, vscode.TreeItemCollapsibleState.Expanded); item.nativeProject = project; item.description = vscode.l10n.t('Harness incluido en el IDE'); item.iconPath = new vscode.ThemeIcon('repo'); return item; }); return all.length || bundled.length ? await Promise.all(all.map(async project => { const item = new HarnessItem(project.profile.name, vscode.TreeItemCollapsibleState.Expanded); item.project = project; item.contextValue = 'atsHarness.project'; item.iconPath = new vscode.ThemeIcon('repo'); item.description = (await this.getProvider(project.profile)).label; return item; })).then(items => [...items, ...bundled]) : [new HarnessItem(vscode.l10n.t('Abr\u00ed una carpeta para configurar su Harness.'))];
 			}
 			if (element.nativeProject) {
 				const project = element.nativeProject;
 				const actions = ['nativeConfigure', 'nativeNewTask', 'nativeRunTask', 'nativeStatus', 'nativeSupport', 'nativeCancel', 'nativeReconcile'];
-				const commands = actions.map(action => { const item = new vscode.TreeItem(vscode.l10n.t(({ nativeConfigure: 'Configurar Harness', nativeNewTask: 'Nueva tarea local', nativeRunTask: 'Ejecutar tarea local', nativeStatus: 'Planes e historial', nativeSupport: 'Diagn\u00f3sticos y evidencias', nativeCancel: 'Cancelar tarea local', nativeReconcile: 'Reconciliar estado' })[action])); item.command = { command: 'atsHarness.' + action, title: item.label, arguments: [project.root] }; return item; });
-				return [...project.tasks.map((task: any) => { const item = new vscode.TreeItem(task.title); item.description = task.reconciliationRequired ? vscode.l10n.t('Resultado incierto') : task.status; item.iconPath = new vscode.ThemeIcon(task.status === 'running' && !task.reconciliationRequired ? 'sync~spin' : task.status === 'passed' ? 'pass' : 'circle-outline'); item.command = { command: 'atsHarness.nativeStatus', title: item.label, arguments: [project.root] }; return item; }), ...commands];
+				const commands = actions.map(action => { const item = new HarnessItem(nativeLabels()[action] ?? action); item.command = { command: 'atsHarness.' + action, title: labelText(item), arguments: [project.root] }; return item; });
+				return [...project.tasks.map((task: any) => { const item = new HarnessItem(task.title); item.description = task.reconciliationRequired ? vscode.l10n.t('Resultado incierto') : task.status; item.iconPath = new vscode.ThemeIcon(task.status === 'running' && !task.reconciliationRequired ? 'sync~spin' : task.status === 'passed' ? 'pass' : 'circle-outline'); item.command = { command: 'atsHarness.nativeStatus', title: labelText(item), arguments: [project.root] }; return item; }), ...commands];
 			}
 			if (!element.project) { return []; }
 			if (element.workflowEntry) {
-				return [...(element.workflowEntry.progress?.nodes || []), ...(element.workflowEntry.progress?.finalGates || [])].map(node => { const item = new vscode.TreeItem(`${node.domain ? node.domain + ' / ' : ''}${node.agent || node.id}`); item.id = element.id + '/' + (node.domain || '') + '/' + node.id; item.description = node.status; item.iconPath = new vscode.ThemeIcon(node.status === 'running' ? 'sync~spin' : node.status === 'passed' ? 'pass' : node.status === 'failed' ? 'error' : 'circle-outline'); return item; });
+				return [...(element.workflowEntry.progress?.nodes || []), ...(element.workflowEntry.progress?.finalGates || [])].map(node => { const item = new HarnessItem(`${node.domain ? node.domain + ' / ' : ''}${node.agent || node.id}`); item.id = element.id + '/' + (node.domain || '') + '/' + node.id; item.description = node.status; item.iconPath = new vscode.ThemeIcon(node.status === 'running' ? 'sync~spin' : node.status === 'passed' ? 'pass' : node.status === 'failed' ? 'error' : 'circle-outline'); return item; });
 			}
 			const { project } = element;
 			if (!element.advanced) {
-				const open = (label: any, icon: any) => { const item = new vscode.TreeItem(vscode.l10n.t(label)); item.iconPath = new vscode.ThemeIcon(icon); item.command = { command: 'atsIde.home', title: vscode.l10n.t(label) }; return item; };
-				const advanced = new vscode.TreeItem(vscode.l10n.t('Comandos y actividad anterior'), vscode.TreeItemCollapsibleState.Collapsed);
+				const open = (label: any, icon: any) => { const item = new HarnessItem(vscode.l10n.t(label)); item.iconPath = new vscode.ThemeIcon(icon); item.command = { command: 'atsIde.home', title: vscode.l10n.t(label) }; return item; };
+				const advanced = new HarnessItem(vscode.l10n.t('Comandos y actividad anterior'), vscode.TreeItemCollapsibleState.Collapsed);
 				advanced.project = project; advanced.advanced = true; advanced.iconPath = new vscode.ThemeIcon('tools');
 				const active = sortActivity(this.getWorkflowActivity().filter(entry => entry.project === project.profile.root)).slice(0, 12).map((entry: any) => {
-					const item = new vscode.TreeItem(entry.title || entry.nativeId || vscode.l10n.t('Nueva tarea'), entry.progress?.nodes?.length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
+					const item = new HarnessItem(entry.title || entry.nativeId || vscode.l10n.t('Nueva tarea'), entry.progress?.nodes?.length ? vscode.TreeItemCollapsibleState.Collapsed : vscode.TreeItemCollapsibleState.None);
 					item.id = 'ats-workflow/' + entry.id; item.project = project; item.workflowEntry = entry;
 					item.description = vscode.l10n.t(new Map(Object.entries({ running: 'En ejecuci\u00f3n', questions: 'Falta tu respuesta', review: 'Plan listo para revisar', completed: 'Completada', failed: 'Fall\u00f3', cancelled: 'Cancelada', interrupted: 'Sin proceso activo', stopping: 'Deteniendo', pending: 'Pendiente', unknown: 'Actividad no comprobada', preparing: 'Revisando requisitos', creating: 'Creando tarea', blocked: 'Necesita atenci\u00f3n' })).get(entry.phase) || 'Necesita atenci\u00f3n');
 					item.tooltip = `${entry.nativeId || ''}\n${entry.project}\n${entry.progress?.currentGate?.id || ''}`;
 					item.iconPath = new vscode.ThemeIcon(entry.progress?.live ? 'sync~spin' : entry.phase === 'completed' ? 'pass' : ['blocked', 'failed'].includes(entry.phase) ? 'warning' : 'circle-outline');
-					item.command = { command: 'atsIde.home', title: item.label, arguments: [{ task: entry.nativeId || entry.id, root: entry.project }] }; return item;
+					item.command = { command: 'atsIde.home', title: labelText(item), arguments: [{ task: entry.nativeId || entry.id, root: entry.project }] }; return item;
 				});
 				return [...active, open('Nueva tarea', 'add'), open('Progreso y resultados', 'pulse'), advanced];
 			}
-			const nodes = project.profile.actions.map((action: any) => { const item = new vscode.TreeItem(action); item.iconPath = new vscode.ThemeIcon(action === 'run' ? 'play' : 'terminal'); item.command = { command: 'atsHarness.execute', title: action, arguments: [project.folder.uri.toString(), action] }; return item; });
+			const nodes = project.profile.actions.map((action: any) => { const item = new HarnessItem(action); item.iconPath = new vscode.ThemeIcon(action === 'run' ? 'play' : 'terminal'); item.command = { command: 'atsHarness.execute', title: action, arguments: [project.folder.uri.toString(), action] }; return item; });
 			const provider = await this.getProvider(project.profile);
-			const choice = new vscode.TreeItem(project.profile.id === 'armotusitio' && project.profile.workflow ? vscode.l10n.t('Ejecuci\u00f3n: {0}', provider.label) : vscode.l10n.t('IA: {0}', provider.label)); choice.iconPath = new vscode.ThemeIcon('hubot');
+			const choice = new HarnessItem(project.profile.id === 'armotusitio' && project.profile.workflow ? vscode.l10n.t('Ejecuci\u00f3n: {0}', provider.label) : vscode.l10n.t('IA: {0}', provider.label)); choice.iconPath = new vscode.ThemeIcon('hubot');
 			choice.tooltip = provider.custom ? vscode.l10n.t('HARNESS_AGENT_COMMAND tiene prioridad sobre HARNESS_HOST.') : provider.inherited ? vscode.l10n.t('HARNESS_HOST proviene del entorno heredado del IDE.') : vscode.l10n.t('Eleg\u00ed la IA para las pr\u00f3ximas ejecuciones de este proyecto.');
 			if (provider.supported !== false) { choice.command = { command: 'atsHarness.selectProvider', title: vscode.l10n.t('Elegir IA del Harness'), arguments: [project.folder.uri.toString()] }; }
 			nodes.unshift(choice);
 			for (const job of this.getHistory()) {
 				if (job.project !== project.profile.root) { continue; }
-				const item = new vscode.TreeItem(job.action + ' \u2014 ' + job.state); item.description = (job.host ? job.host + ' \u00b7 ' : '') + new clock(job.startedAt).toLocaleString(); item.iconPath = new vscode.ThemeIcon(job.state === 'running' ? 'sync' : job.state === 'passed' ? 'check' : job.state === 'unknown' ? 'question' : 'error'); nodes.unshift(item);
+				const item = new HarnessItem(job.action + ' \u2014 ' + job.state); item.description = (job.host ? job.host + ' \u00b7 ' : '') + new clock(job.startedAt).toLocaleString(); item.iconPath = new vscode.ThemeIcon(job.state === 'running' ? 'sync' : job.state === 'passed' ? 'check' : job.state === 'unknown' ? 'question' : 'error'); nodes.unshift(item);
 			}
 			return nodes;
 		}
 		async execute(uri: any, action: any, token: any = undefined) {
-			const project = await selectProject(uri); if (!project) { vscode.window.showWarningMessage('Supported workspace not found'); return; }
+			const project = await selectProject(uri); if (!project) { vscode.window.showWarningMessage(vscode.l10n.t('No se encontr\u00f3 un workspace compatible.')); return; }
 			if (!action) { action = await vscode.window.showQuickPick(project.profile.actions, { placeHolder: vscode.l10n.t('Eleg\u00ed un comando del harness') }); }
 			if (!action) { return; }
 			if (['verify', 'test', 'run', 'dispatch', 'abort'].includes(action) && this.harnessBusy(project.profile.root)) { vscode.window.showWarningMessage(vscode.l10n.t('Hay una operaci\u00f3n del Harness en curso para este proyecto. Actualiz\u00e1 su estado antes de iniciar otra.')); return; }
 			if (token?.isCancellationRequested) { return; }
 			let spec; try { spec = command(project.profile, action); } catch (e: any) { vscode.window.showErrorMessage(e.message); return; }
-			if (!vscode.workspace.isTrusted) { vscode.window.showWarningMessage('Trust the workspace before executing harness tasks.'); return; }
+			if (!vscode.workspace.isTrusted) { vscode.window.showWarningMessage(vscode.l10n.t('Confi\u00e1 en el workspace antes de ejecutar tareas del Harness.')); return; }
 			const guarded = repeatActions.includes(action);
 			const launchKey = JSON.stringify([spec.cwd, action]);
 			if (guarded && this.isBusy(spec.cwd, action)) { vscode.window.showWarningMessage(vscode.l10n.t('Esa tarea ya est\u00e1 activa o esperando confirmaci\u00f3n en el IDE.')); return; }
 			if (guarded) { this.launching.add(launchKey); this.refresh(); }
 			try {
-				if (await vscode.window.showWarningMessage('Run ' + spec.executable + ' ' + spec.args.join(' ') + ' in ' + project.profile.name + '?', { modal: true }, 'Run') !== 'Run') { return; }
+				const run = vscode.l10n.t('Ejecutar');
+				if (await vscode.window.showWarningMessage(vscode.l10n.t('\u00bfEjecutar {0} en {1}?', [spec.executable, ...spec.args].join(' '), project.profile.name), { modal: true }, run) !== run) { return; }
 				if (guarded && !(await projects()).some(item => item.profile.root === spec.cwd && item.profile.actions.includes(action))) { return; }
 				if (!vscode.workspace.isTrusted) { return; }
 				if (['verify', 'test', 'run', 'dispatch', 'abort'].includes(action) && this.harnessBusy(project.profile.root)) { return; }
@@ -173,7 +188,7 @@ export function createExtension(vscode: Host, modules: ExtensionModules, clock: 
 		/** Notify once for IDE task completion, using the current project preference. */
 		async notifyCompletion(job: any) {
 			const config = vscode.workspace.getConfiguration('atsHarness', vscode.Uri.file(job.project));
-			const configuredMode = config.get('notifications', 'errors');
+			const configuredMode = config.get<string>('notifications', 'errors');
 			const mode = configuredMode === 'always' && this.getHarnessPreferences().focus ? 'errors' : configuredMode;
 			if (!config.get('enabled', true) || (mode !== 'always' && !(mode === 'errors' && ['failed', 'ended'].includes(job.state)))) { return; }
 			const seconds = Math.max(0, Math.floor((job.endedAt - job.startedAt) / 1000));
@@ -201,10 +216,11 @@ export function createExtension(vscode: Host, modules: ExtensionModules, clock: 
 		}
 		async terminate() {
 			const jobs = [...this.jobs.entries()].filter(([, job]) => job.state === 'running');
-			if (!jobs.length) { vscode.window.showInformationMessage('No active ATS harness task'); return; }
-			const selected = await vscode.window.showQuickPick(jobs.map(([execution, job]) => ({ label: job.action + ' \u00b7 ' + job.project, execution })), { placeHolder: 'Cancel one ATS task' });
+			if (!jobs.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay ninguna tarea del Harness en curso.')); return; }
+			const selected = await vscode.window.showQuickPick(jobs.map(([execution, job]) => ({ label: job.action + ' \u00b7 ' + job.project, execution })), { placeHolder: vscode.l10n.t('Eleg\u00ed la tarea que quer\u00e9s cancelar') });
 			if (!selected) { return; }
-			if (await vscode.window.showWarningMessage('Terminate this harness process?', { modal: true }, 'Terminate') === 'Terminate') { this.jobs.get(selected.execution).cancelRequested = true; selected.execution.terminate(); }
+			const terminate = vscode.l10n.t('Terminar');
+			if (await vscode.window.showWarningMessage(vscode.l10n.t('\u00bfTerminar este proceso del Harness?'), { modal: true }, terminate) === terminate) { this.jobs.get(selected.execution).cancelRequested = true; selected.execution.terminate(); }
 		}
 	}
 	async function reviewPlan() {
@@ -216,8 +232,8 @@ export function createExtension(vscode: Host, modules: ExtensionModules, clock: 
 			if (raw.byteLength > 1048576) { throw new Error('Plan too large'); }
 			const result = validatePlan(JSON.parse(Buffer.from(raw).toString('utf8')));
 			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument(files[0]));
-			vscode.window.showInformationMessage('Validated agent DAG: ' + result.tasks + ' tasks, reserved budget ' + result.budget + '. Plan was not executed.');
-		} catch (e: any) { vscode.window.showErrorMessage('Invalid agent plan: ' + e.message); }
+			vscode.window.showInformationMessage(vscode.l10n.t('Plan de agentes validado: {0} tareas, presupuesto reservado {1}. El plan no se ejecut\u00f3.', String(result.tasks), String(result.budget)));
+		} catch (e: any) { vscode.window.showErrorMessage(vscode.l10n.t('El plan de agentes no es v\u00e1lido: {0}', e.message)); }
 	}
 	function activate(context: any) {
 		const controller = new Controller(context);

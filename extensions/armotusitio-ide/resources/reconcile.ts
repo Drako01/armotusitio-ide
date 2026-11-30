@@ -26,7 +26,7 @@ function reconcile(current: HTMLElement, next: HTMLElement) {
 		if (current.childNodes[index] !== actual) { current.insertBefore(actual, current.childNodes[index] || null); }
 	}
 	for (const node of Array.from(current.childNodes)) { if (!used.has(node)) { node.remove(); } }
-	if (current instanceof HTMLSelectElement && Array.from(current.options).some(option => option.value === selected)) { current.value = selected; }
+	if (current instanceof HTMLSelectElement && Array.from(current.options).some(option => option.value === selected) && selected !== undefined) { current.value = selected; }
 	return current;
 }
 module.exports = { reconcile };

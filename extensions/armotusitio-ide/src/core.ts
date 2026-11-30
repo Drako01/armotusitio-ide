@@ -7,6 +7,8 @@ import * as path from 'node:path';
 import { tools } from './catalog.ts';
 import { inspectHarnessAuthority } from './native-authority.ts';
 
+/** A project Harness without legacy package actions. */
+const NO_ACTIONS: readonly string[] = [];
 const profiles = Object.freeze({
 	redevent: Object.freeze({ id: 'redevent', name: 'RedEvent', packageName: 'redevent', harnessDir: '.harness', repo: 'Drako01/redevent' }),
 	armotusitio: Object.freeze({ id: 'armotusitio', name: 'ArmoTuSitio 2.0', packageName: 'armotusitio-next', harnessDir: 'harness', repo: 'Drako01/armotusitio2.0' })
@@ -14,7 +16,7 @@ const profiles = Object.freeze({
 const ACTIONS = Object.freeze(['doctor', 'check', 'status', 'context', 'verify', 'report', 'run', 'dispatch', 'plan', 'progress', 'abort', 'metrics', 'tokens', 'changes', 'ci-gaps', 'test', 'handoff', 'memory']);
 async function detect(root: any) {
 	const authority = await inspectHarnessAuthority(root);
-	const generic = () => authority.engine === 'project' ? { id: 'project-native', name: path.basename(root), root, workflow: !!authority.entry, authority, actions: [], tools: authority.entry ? tools.filter((tool: any) => ['list', 'status', 'progress', 'metrics'].includes(tool.id)) : [] } : null;
+	const generic = () => authority.engine === 'project' ? { id: 'project-native', name: path.basename(root), root, workflow: !!authority.entry, authority, actions: NO_ACTIONS, tools: authority.entry ? tools.filter((tool: any) => ['list', 'status', 'progress', 'metrics'].includes(tool.id)) : [] } : null;
 	let pkg;
 	try { pkg = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8')); } catch { return generic(); }
 	const profile = Object.values(profiles).find(p => p.packageName === pkg.name);

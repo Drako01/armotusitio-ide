@@ -2,10 +2,7 @@
 	"extends": "./tsconfig.json",
 	"compilerOptions": {
 		"lib": ["ES2024", "DOM", "DOM.Iterable"],
-		"types": [],
-		// Ratchet (audit P08): real API and typing errors are checked now; null and implicit-any strictness follow file by file (P08.4).
-		"strictNullChecks": false,
-		"noImplicitAny": false
+		"types": []
 	},
 	"include": [
 		"resources/**/*.ts"
