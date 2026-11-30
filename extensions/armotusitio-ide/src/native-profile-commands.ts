@@ -6,6 +6,7 @@
  * Command Palette surface of the AI profile registry: add an account, then manage it (sign in through the provider's own
  * login, rename, default, assign to this workspace, delete). Nothing here asks for a password or touches a token.
  */
+import type { VsCode } from './host-types.ts';
 import type { AiProfile, AuthState, ProfileRegistry } from './native-profiles.ts';
 import type { NativeProvider } from './native-providers.ts';
 
@@ -42,7 +43,7 @@ const signingIn = new WeakMap<ProfileCommandDeps, Set<string>>();
 export function signingInOf(deps: ProfileCommandDeps): ReadonlySet<string> { return signingIn.get(deps) ?? new Set(); }
 
 /** Last onboarding steps: ask the provider CLI what the terminal achieved, then offer the scope (this workspace) or the recovery (retry). */
-async function verifySignIn(vscode: Host, deps: ProfileCommandDeps, profile: AiProfile): Promise<void> {
+async function verifySignIn(vscode: VsCode, deps: ProfileCommandDeps, profile: AiProfile): Promise<void> {
 	const t = vscode.l10n.t;
 	if (await deps.registry.authState(profile, process.env) === 'authenticated') {
 		const root = await deps.rootOf();
@@ -55,7 +56,7 @@ async function verifySignIn(vscode: Host, deps: ProfileCommandDeps, profile: AiP
 	if (await vscode.window.showWarningMessage(t('No se detect\u00f3 una sesi\u00f3n en la cuenta {0}. Si cerraste el terminal antes de terminar, pod\u00e9s reintentar.', profile.alias), retry) === retry) { await openSignIn(vscode, deps, profile); }
 }
 
-async function openSignIn(vscode: Host, deps: ProfileCommandDeps, profile: AiProfile): Promise<void> {
+async function openSignIn(vscode: VsCode, deps: ProfileCommandDeps, profile: AiProfile): Promise<void> {
 	const t = vscode.l10n.t;
 	// A terminal with the profile directory and without any other account's credentials: the provider does its own OAuth.
 	const terminal = vscode.window.createTerminal({ name: t('Cuenta {0}', profile.alias), env: deps.registry.terminalEnvironment(profile) });
@@ -72,7 +73,7 @@ async function openSignIn(vscode: Host, deps: ProfileCommandDeps, profile: AiPro
 	terminal.sendText(LOGIN_COMMAND[profile.provider]);
 }
 
-async function chooseProfile(vscode: Host, deps: ProfileCommandDeps, root: string | undefined): Promise<AiProfile | undefined> {
+async function chooseProfile(vscode: VsCode, deps: ProfileCommandDeps, root: string | undefined): Promise<AiProfile | undefined> {
 	const t = vscode.l10n.t;
 	const profiles = await deps.registry.list();
 	if (!profiles.length) { void vscode.window.showInformationMessage(t('Todav\u00eda no agregaste cuentas. Us\u00e1 {0}.', t('ArmoTuSitio: Agregar cuenta de IA'))); return undefined; }
@@ -86,7 +87,7 @@ async function chooseProfile(vscode: Host, deps: ProfileCommandDeps, root: strin
 }
 
 /** Account actions that need the user's confirmation or input, shared by the Command Palette and the AI Accounts screen. */
-export function profileActions(vscode: Host, deps: ProfileCommandDeps): { signIn(profile: AiProfile): Promise<void>; rename(profile: AiProfile): Promise<void>; remove(profile: AiProfile): Promise<void> } {
+export function profileActions(vscode: VsCode, deps: ProfileCommandDeps): { signIn(profile: AiProfile): Promise<void>; rename(profile: AiProfile): Promise<void>; remove(profile: AiProfile): Promise<void> } {
 	const t = vscode.l10n.t;
 	return {
 		signIn: profile => openSignIn(vscode, deps, profile),
@@ -95,7 +96,7 @@ export function profileActions(vscode: Host, deps: ProfileCommandDeps): { signIn
 	};
 }
 
-export function registerProfileCommands(context: Host, vscode: Host, deps: ProfileCommandDeps): void {
+export function registerProfileCommands(context: Host, vscode: VsCode, deps: ProfileCommandDeps): void {
 	const t = vscode.l10n.t;
 	const shared = profileActions(vscode, deps);
 	context.subscriptions.push(vscode.commands.registerCommand('atsHarness.accounts.add', async () => {

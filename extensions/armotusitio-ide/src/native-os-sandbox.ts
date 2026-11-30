@@ -39,7 +39,7 @@ function validCommand(root: string, executable: string, args: readonly string[],
 }
 
 /** SBPL string literal; control characters could break out of the policy. */
-function sbpl(value: string): string {
+export function sbpl(value: string): string {
 	if (!path.isAbsolute(value) || [...value].some(char => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
 		throw Error('HARNESS_OS_SANDBOX_COMMAND_INVALID');
 	}
@@ -94,7 +94,8 @@ export function buildOfflineSandboxArguments(
 	];
 }
 
-async function systemFile(candidates: readonly string[]): Promise<string | undefined> {
+/** The first candidate that is a real, unlinked system file. */
+export async function systemFile(candidates: readonly string[]): Promise<string | undefined> {
 	for (const candidate of candidates) {
 		const stat = await fs.lstat(candidate).catch(() => undefined);
 		if (stat?.isFile() && !stat.isSymbolicLink() && await fs.realpath(candidate) === candidate) { return candidate; }

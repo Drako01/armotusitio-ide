@@ -2,7 +2,6 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
 
 /** Fixed native capabilities with human labels and effects, never arbitrary commands from a webview. */
 const tools = [
@@ -40,4 +39,4 @@ function toolArgs(id: any, task: any, host: any = undefined) {
 	return [id, ...(tool.input === 'task' ? [task] : tool.input === 'host' ? [host] : id === 'migrations' ? ['next'] : id === 'cache' ? ['status'] : [])];
 }
 
-module.exports = { tools, toolArgs };
+export { tools, toolArgs };

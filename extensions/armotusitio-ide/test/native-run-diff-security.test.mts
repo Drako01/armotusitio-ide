@@ -46,3 +46,29 @@ test('untrusted report paths never restore files outside the project', async () 
 		assert.deepEqual(report.skipped, ['../outside.txt']);
 	} finally { await fs.rm(root, { recursive: true, force: true }); }
 });
+
+test('a run diff that cannot be measured says why instead of silently hiding undo (audit P14)', async () => {
+	const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-no-repo-'));
+	try {
+		const snapshot = await captureWorkingTree(folder);
+		assert.deepStrictEqual(diffWorkingTree(snapshot, snapshot), { available: false, files: [], count: 0, unavailable: 'no-repository' });
+	} finally { await fs.rm(folder, { recursive: true, force: true }); }
+});
+
+test('a capture that reuses unchanged hashes still sees a same-size edit, even with its modification time restored (audit R5)', async () => {
+	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-incremental-')));
+	try {
+		const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'ignore' });
+		git('init', '-q'); git('config', 'user.email', 't@e.com'); git('config', 'user.name', 'T');
+		await fs.writeFile(path.join(root, 'kept.txt'), 'base'); await fs.writeFile(path.join(root, 'edited.txt'), 'base'); git('add', '.'); git('commit', '-qm', 'base');
+		await fs.writeFile(path.join(root, 'kept.txt'), 'dirty-1'); await fs.writeFile(path.join(root, 'edited.txt'), 'dirty-1');
+		// Past the racy window, so the first capture remembers both hashes.
+		await new Promise(resolve => setTimeout(resolve, 2100));
+		const before = await captureWorkingTree(root);
+		const { mtime } = await fs.stat(path.join(root, 'edited.txt'));
+		await fs.writeFile(path.join(root, 'edited.txt'), 'dirty-2');
+		await fs.utimes(path.join(root, 'edited.txt'), mtime, mtime);
+		const after = await captureWorkingTree(root);
+		assert.deepStrictEqual(diffWorkingTree(before, after).files.map(file => file.path), ['edited.txt']);
+	} finally { await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+});

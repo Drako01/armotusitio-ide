@@ -24,7 +24,7 @@
 	"armotusitioUpdate": {
 		"repository": "Drako01/armotusitio-ide",
 		"publicKey": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAXhmSyY9FdlYjs5y5OVnNDxtiQUrJDdsEQ/ZIqP0slGo=\n-----END PUBLIC KEY-----\n",
-		"revision": 1
+		"revision": 2
 	},
 	"armotusitioUpstream": {
 		"ref": "1.148.0",
@@ -38,7 +38,8 @@
 		"armotusitio.saturivo",
 		"armotusitio.noditrivo",
 		"armotusitio.vestigivo",
-		"armotusitio.vinculivo"
+		"armotusitio.vinculivo",
+		"armotusitio.vivativo"
 	],
 	"autoUpdateBuiltinExtensionsByDefault": [
 		"armotusitio.orquestivo",
@@ -47,6 +48,7 @@
 		"armotusitio.saturivo",
 		"armotusitio.noditrivo",
 		"armotusitio.vestigivo",
-		"armotusitio.vinculivo"
+		"armotusitio.vinculivo",
+		"armotusitio.vivativo"
 	]
 }

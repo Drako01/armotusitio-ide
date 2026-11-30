@@ -2,14 +2,13 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
 import type { ContextSymbol, ContextSearchOptions, ContextSearchStats } from './context-index-types.ts';
-const fs: typeof import('node:fs/promises') = require('node:fs/promises');
-const path: typeof import('node:path') = require('node:path');
-const { constants }: typeof import('node:fs') = require('node:fs');
-const { SECRET_NAME }: typeof import('./native-sensitive-scope.ts') = require('./native-sensitive-scope.ts');
-const { gitOutput }: typeof import('./native-git.ts') = require('./native-git.ts');
-const { redactSecrets }: typeof import('./native-redact.ts') = require('./native-redact.ts');
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { constants } from 'node:fs';
+import { SECRET_NAME } from './native-sensitive-scope.ts';
+import { gitOutput } from './native-git.ts';
+import { redactSecrets } from './native-redact.ts';
 const IGNORED = new Set(['node_modules', '.git', '.next', '.harness', '.env', 'dist', 'out', 'coverage', '.turbo', '.artifacts', 'vendor', 'build', 'tmp', 'target', '.cache', '.venv', '__pycache__', '.armotusitio', '.aws', '.codex', '.claude', '.ssh', '.kube']);
 const SOURCE_EXT = new Set(['.go', '.php', '.ts', '.tsx', '.js', '.mjs', '.py', '.sql', '.json', '.md', '.yaml', '.yml']);
 
@@ -155,4 +154,4 @@ class IncrementalContextIndex {
 }
 
 function summary(index: { byExtension: Record<string, number> }) { return Object.entries(index.byExtension).sort((a, b) => b[1] - a[1]).map(([ext, count]) => ext + ': ' + count).join(', '); }
-module.exports = { indexProject, summary, IGNORED, IncrementalContextIndex };
+export { indexProject, summary, IGNORED, IncrementalContextIndex };

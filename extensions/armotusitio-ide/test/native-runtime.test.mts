@@ -191,7 +191,7 @@ for (const provider of ['codex', 'claude'] as const) {
 			try {
 				let release!: () => void;
 				const waiting = new Promise<void>(resolve => { release = resolve; });
-				h.user.approval = async () => { await waiting; return 'deny'; };
+				h.user.approval = async () => { await waiting; return 'deny' as const; };
 				const dying = h.manager();
 				const session = await h.session(dying);
 				const turn = session.runTurn('APPROVE_WAIT', 'writer');

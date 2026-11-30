@@ -13,6 +13,7 @@ import { composeUpCommand, needsFromUrls, parseCompose, probeService } from '../
 import { suggestGates } from '../src/native-gate-suggestions.ts';
 import { detectRedis, parseRedisEndpoint } from '../src/native-redis.ts';
 import { cacheKey, createResultCache, treeDigest } from '../src/native-result-cache.ts';
+import { randomBytes } from 'node:crypto';
 
 /** A local TCP server that answers the first packet with `reply`. */
 async function fakeServer(reply: (data: Buffer) => Buffer | string | undefined): Promise<{ port: number; close(): Promise<void> }> {
@@ -59,7 +60,7 @@ test('the cache reuses a result only for identical inputs; any tracked or uncomm
 		const git = (...args: string[]) => execFileSync('git', args, { cwd: root, stdio: 'ignore' });
 		git('init', '-q'); git('config', 'user.email', 't@e.com'); git('config', 'user.name', 'T');
 		await fs.writeFile(path.join(root, 'a.go'), 'package a'); git('add', '.'); git('commit', '-qm', 'base');
-		const cache = await createResultCache({ directory: storage, projectRoot: root, candidates: [] });
+		const cache = await createResultCache({ directory: storage, projectRoot: root, secret: randomBytes(32), candidates: [] });
 		const key = async () => cacheKey({ command: 'go', args: ['test'], cwd: '.', tree: (await treeDigest(root))! });
 		const first = await key();
 		await cache.set(first, { status: 'passed', durationMs: 10, at: new Date(0).toISOString() }, 60);
@@ -68,4 +69,27 @@ test('the cache reuses a result only for identical inputs; any tracked or uncomm
 		assert.deepEqual({ backend: cache.backend, describe: cache.describe(), hit: hit?.status, invalidated: (await key()) !== first, miss: await cache.get(await key()) },
 			{ backend: 'disk', describe: 'disco', hit: 'passed', invalidated: true, miss: undefined });
 	} finally { await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); await fs.rm(storage, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+});
+
+test('a cache entry verifies only with its own key and the signing secret, so writing the cache cannot pass a gate (audit R1)', async () => {
+	const storage = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-cache-seal-'));
+	try {
+		const secret = randomBytes(32);
+		const cache = await createResultCache({ directory: storage, projectRoot: storage, secret, candidates: [] });
+		const passed = { status: 'passed' as const, durationMs: 5, at: new Date(0).toISOString() };
+		await cache.set('a'.repeat(64), passed, 60);
+		const expires = Date.now() + 60_000;
+		// An attacker writes an unsigned entry, copies the signed one to another gate, and edits a failed result to passed.
+		await fs.writeFile(path.join(storage, 'b'.repeat(64) + '.json'), JSON.stringify({ sealed: JSON.stringify({ value: passed, mac: '' }), expires }));
+		await fs.copyFile(path.join(storage, 'a'.repeat(64) + '.json'), path.join(storage, 'c'.repeat(64) + '.json'));
+		await cache.set('d'.repeat(64), { ...passed, status: 'failed' }, 60);
+		const failed = JSON.parse(await fs.readFile(path.join(storage, 'd'.repeat(64) + '.json'), 'utf8'));
+		await fs.writeFile(path.join(storage, 'd'.repeat(64) + '.json'), JSON.stringify({ ...failed, sealed: failed.sealed.replace('"failed"', '"passed"') }));
+		const other = await createResultCache({ directory: storage, projectRoot: storage, secret: randomBytes(32), candidates: [] });
+		assert.deepEqual({
+			own: (await cache.get('a'.repeat(64)))?.status, unsigned: await cache.get('b'.repeat(64)), copied: await cache.get('c'.repeat(64)),
+			edited: await cache.get('d'.repeat(64)), otherSecret: await other.get('a'.repeat(64)),
+			shortSecret: await createResultCache({ directory: storage, projectRoot: storage, secret: randomBytes(16), candidates: [] }).then(() => 'accepted', (error: Error) => error.message)
+		}, { own: 'passed', unsigned: undefined, copied: undefined, edited: undefined, otherSecret: undefined, shortSecret: 'HARNESS_CACHE_SECRET_INVALID' });
+	} finally { await fs.rm(storage, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });

@@ -8,14 +8,14 @@ const renderWorkflow = require('./workflow.ts').workspaceUi(ide);
 const renderTools = require('./tools.ts').toolsUi(ide);
 const inicio = require('./home/feed.ts').feedUi(ide);
 document.addEventListener('click', event => {
-	const button = event.target.closest('button[data-action]');
+	const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]');
 	if (button && !button.disabled && button.dataset.action === 'compose') {
 		inicio.openMore();
 		const composer = document.getElementById('task-composer') as HTMLDetailsElement;
 		const project = document.getElementById('task-project') as HTMLSelectElement;
 		if (![...project.options].some(option => option.value === button.dataset.root)) { return; }
-		project.value = button.dataset.root; project.dispatchEvent(new Event('change', { bubbles: true })); composer.open = true;
-		const input = document.getElementById('task-text'); input.scrollIntoView({ block: 'center' }); input.focus(); return;
+		project.value = button.dataset.root ?? ''; project.dispatchEvent(new Event('change', { bubbles: true })); composer.open = true;
+		const input = document.getElementById('task-text')!; input.scrollIntoView({ block: 'center' }); input.focus(); return;
 	}
 	if (button && !button.disabled) { ide.postMessage({ action: button.dataset.action, root: button.dataset.root, command: button.dataset.command, id: button.dataset.id }); }
 });
@@ -31,9 +31,9 @@ window.addEventListener('message', event => {
 	inicio.state(state);
 	renderWorkflow(state);
 	renderTools(state);
-	document.getElementById('trust').textContent = state.labels.restricted;
-	document.getElementById('trust').hidden = state.trusted;
-	const projects = document.getElementById('projects');
+	document.getElementById('trust')!.textContent = state.labels.restricted;
+	document.getElementById('trust')!.hidden = state.trusted;
+	const projects = document.getElementById('projects')!;
 	const focused = document.activeElement instanceof HTMLButtonElement && projects.contains(document.activeElement) ? { ...document.activeElement.dataset } : undefined;
 	const expanded = new Set([...projects.querySelectorAll<HTMLDetailsElement>('details[open]')].map(details => details.dataset.project));
 	const nativeLabels = state.nativeLabels;
@@ -82,13 +82,13 @@ window.addEventListener('message', event => {
 		else if (current?.status === 'running') { command = 'nativeStatus'; label = nativeLabels.running; taskId = current.id; }
 		else if (current?.status === 'pending') { command = 'nativeRunTask'; label = nativeLabels.approve; taskId = current.id; }
 		actions.append(action(label, project.root, 'native', command, taskId, true)); article.append(actions);
-		const taskRow = task => {
+		const taskRow = (task: HostData) => {
 			const row = document.createElement('div'); row.className = 'local-task-row';
 			const text = document.createElement('div');
 			text.append(element('strong', task.title), element('p', `${task.reconciliationRequired ? nativeLabels.interrupted : state.labels.states[task.status] || task.status} \u00b7 ${nativeLabels.attempts}: ${task.attempts}`, 'muted'));
 			row.append(text, action(nativeLabels.inspect, project.root, 'native', 'nativeStatus', task.id));
 			if (task.gates?.length) {
-				const checks = options(project.root + '/' + task.id); checks.querySelector('summary').textContent = nativeLabels.gates;
+				const checks = options(project.root + '/' + task.id); checks.querySelector('summary')!.textContent = nativeLabels.gates;
 				const list = document.createElement('ol');
 				for (const gate of task.gates) { const item = document.createElement('li'); item.textContent = `${gate.id}: ${state.labels.states[gate.status] || gate.status}`; if (gate.dependsOn.length) { item.append(element('span', ` \u00b7 ${nativeLabels.dependencies}: ${gate.dependsOn.join(', ')}`, 'muted')); } list.append(item); }
 				checks.append(list); text.append(checks);
@@ -100,7 +100,7 @@ window.addEventListener('message', event => {
 			const workflow = project.workflows[0];
 			article.append(element('p', '\u00daltimo workflow multiagente: ' + workflow.status + (workflow.verification ? ' \u00b7 verificaci\u00f3n: ' + workflow.verification : ''), 'muted'));
 			const agents = options(project.root + '/agents/' + workflow.id);
-			agents.querySelector('summary').textContent = 'Agentes de la tarea';
+			agents.querySelector('summary')!.textContent = 'Agentes de la tarea';
 			const list = document.createElement('ol');
 			for (const step of workflow.steps || []) {
 				const row = document.createElement('li');
@@ -119,13 +119,13 @@ window.addEventListener('message', event => {
 		}
 		if (project.agentMetrics?.providerBreakdown?.length) {
 			const metrics = options(project.root + '/agent-usage');
-			metrics.querySelector('summary').textContent = 'Consumo por proveedor';
+			metrics.querySelector('summary')!.textContent = 'Consumo por proveedor';
 			for (const provider of project.agentMetrics.providerBreakdown) {
-				const value = count => typeof count === 'number' ? String(count) : 'no disponible';
+				const value = (count: HostData) => typeof count === 'number' ? String(count) : 'no disponible';
 				metrics.append(element('p', provider.provider + ': ' + value(provider.inputTokens) + ' entrada / ' + value(provider.outputTokens) + ' salida / ' + value(provider.cachedInputTokens) + ' cach\u00e9; duraci\u00f3n media: ' + value(provider.averageDurationMs) + ' ms', 'muted'));
 			}
 			if (project.agentMetrics.unmeteredSamples) { metrics.append(element('p', 'Ejecuciones sin consumo informado: ' + project.agentMetrics.unmeteredSamples, 'muted')); }
-			const recommendations = { 'usage-unavailable': 'El proveedor no inform\u00f3 consumo.', 'partial-usage': 'El consumo informado es parcial.', 'context-dominates': 'Revis\u00e1 el contexto enviado: predominan los tokens de entrada.' };
+			const recommendations: Record<string, string> = { 'usage-unavailable': 'El proveedor no inform\u00f3 consumo.', 'partial-usage': 'El consumo informado es parcial.', 'context-dominates': 'Revis\u00e1 el contexto enviado: predominan los tokens de entrada.' };
 			for (const code of project.agentMetrics.recommendations || []) { if (recommendations[code]) { metrics.append(element('p', recommendations[code], 'muted')); } }
 			article.append(metrics);
 		}
@@ -152,7 +152,7 @@ window.addEventListener('message', event => {
 		details.append(tools); article.append(details); projects.append(article);
 	}
 	if (focused) { [...projects.querySelectorAll<HTMLButtonElement>('button[data-action]')].find(button => button.dataset.root === focused.root && button.dataset.action === focused.action && button.dataset.command === focused.command && button.dataset.id === focused.id && !button.disabled)?.focus({ preventScroll: true }); }
-	const runs = document.getElementById('runs');
+	const runs = document.getElementById('runs')!;
 	runs.replaceChildren();
 	if (!state.jobs.length) {
 		const empty = document.createElement('p');
@@ -161,7 +161,7 @@ window.addEventListener('message', event => {
 		runs.append(empty);
 	}
 	const labels = state.labels.states;
-	const progress = document.getElementById('progress');
+	const progress = document.getElementById('progress')!;
 	progress.replaceChildren();
 	if (!state.progress.length) {
 		const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = state.labels.emptyProgress; progress.append(empty);

@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { runEditorTool, type EditorBackend } from '../src/native-editor-tools.ts';
 import { commandAllowed, KeychainDevSecrets, type SecretMeta } from '../src/native-dev-secrets.ts';
+import { ApprovedCommands } from '../src/native-secret-gate.ts';
 import { callToolChannel, openToolChannel } from '../src/native-tool-server.ts';
 import { parseExcludedPorts, pickPort, runDoctor, type Exec } from '../src/native-machine-doctor.ts';
 import { collectOrphans, createEnvironment } from '../src/native-ephemeral-env.ts';
@@ -55,6 +56,15 @@ test('development secrets reach only allowed commands and are redacted in every 
 	const output = 'fail: ' + dsn + ' / ' + encodeURIComponent(dsn) + ' / ' + Buffer.from(dsn).toString('base64');
 	assert.deepEqual({ allowed, denied, redacted: secrets.redact(output), metadataHasValue: JSON.stringify(metadata).includes('s3cr3t'), uses: metadata[0].uses, other: commandAllowed(['go test @apps/api'], 'go', ['test'], 'apps/web') },
 		{ allowed: { APP_E2E_DSN: dsn }, denied: {}, redacted: 'fail: [REDACTED] / [REDACTED] / [REDACTED]', metadataHasValue: false, uses: 1, other: false });
+});
+
+test('a command approval unlocks secrets only for that exact command, folder and short time (audit P04)', () => {
+	let now = 1_000;
+	const approved = new ApprovedCommands(60_000, () => now);
+	approved.record('pnpm', ['run', 'e2e'], 'apps/api');
+	const fresh = [approved.has('pnpm', ['run', 'e2e'], 'apps/api'), approved.has('pnpm', ['run', 'e2e', '--', 'x'], 'apps/api'), approved.has('pnpm', ['run', 'e2e'], '.'), approved.has('npm', ['run', 'e2e'], 'apps/api')];
+	now += 60_001;
+	assert.deepStrictEqual({ fresh, expired: approved.has('pnpm', ['run', 'e2e'], 'apps/api') }, { fresh: [true, false, false, false], expired: false });
 });
 
 test('the tool channel answers only requests that carry the run token', async () => {

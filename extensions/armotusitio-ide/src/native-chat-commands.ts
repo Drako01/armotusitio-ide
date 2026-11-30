@@ -153,7 +153,9 @@ export async function auditLines(runsDirectory: string, limit = 30): Promise<str
 	return entries.sort((left, right) => String(right.at).localeCompare(String(left.at))).slice(0, limit).map(entry => {
 		const what = typeof entry.command === 'string' ? [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])].join(' ') : String(entry.tool);
 		const result = entry.denied ? 'denegado: ' + entry.denied : entry.error ? 'error: ' + entry.error : entry.exitCode !== undefined ? 'exit ' + entry.exitCode : String(entry.outcome ?? '');
-		return '  ' + String(entry.at).slice(0, 19).replace('T', ' ') + '  ' + redactSecrets(what).slice(0, 160) + '  -> ' + result;
+		// The containment the command actually ran under (audit P01), as the runner recorded it.
+		const isolation = typeof entry.isolation === 'string' && /^[a-z-]{1,20}$/.test(entry.isolation) ? ' (aislamiento: ' + (entry.isolation === 'none' ? 'ninguno' : entry.isolation) + ')' : '';
+		return '  ' + String(entry.at).slice(0, 19).replace('T', ' ') + '  ' + redactSecrets(what).slice(0, 160) + '  -> ' + result + isolation;
 	});
 }
 

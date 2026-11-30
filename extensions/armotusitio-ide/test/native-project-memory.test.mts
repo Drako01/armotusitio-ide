@@ -55,7 +55,7 @@ test('explicit commands update existing decision log; native follow-ups omit unc
 		const runtime: ChatRuntime = {
 			context: async () => ({ root: directory, writer: false, skills: [], guides: [] }),
 			transport: async () => ({ native: true, lastInputRef: inputRef }),
-			converse: async (_provider, instruction, _hooks, _signal, transport) => { prompts.push(instruction); inputRef = transport?.inputRef; return { status: 'passed', output: 'ok', durationMs: 1, exitCode: 0 }; },
+			converse: async (_provider, instruction, _hooks, _signal, transport) => { prompts.push(instruction); inputRef = transport?.inputRef; return { status: 'passed', output: 'ok', durationMs: 1, exitCode: 0, truncated: false }; },
 			implement: async () => { throw Error('not used'); }
 		};
 		const session = new HarnessChatSession(new ChatStore(path.join(directory, 'chat')), runtime, () => { }, t, 'claude', undefined, new DecisionLog(directory));

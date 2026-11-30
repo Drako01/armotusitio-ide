@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /** Privacy-minimized local agent performance ledger. No prompts, credentials, paths or outputs. */
+import { writeFileDurable } from './native-durable-fs.ts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -84,11 +85,7 @@ export async function recordAgentMetric(directory: string, provider: NativeProvi
 		} : {})
 	};
 	const next = [...existing, entry].slice(-LIMIT);
-	const tmp = file + '.' + randomUUID() + '.tmp';
-	try {
-		await fs.writeFile(tmp, JSON.stringify(next), { flag: 'wx', mode: 0o600 });
-		await fs.rename(tmp, file);
-	} finally { await fs.rm(tmp, { force: true }); }
+	await writeFileDurable(file, JSON.stringify(next));
 }
 export async function readAgentStatistics(directory: string): Promise<AgentStatistics> {
 	const entries = await load(path.join(directory, 'agent-metrics.json'));

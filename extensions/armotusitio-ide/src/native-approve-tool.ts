@@ -13,6 +13,7 @@
 import * as path from 'node:path';
 import { MAX_SHOWN_COMMAND, requestApproval, type ApprovalAsk, type ApprovalDraft, type ApprovalSubject } from './native-approval.ts';
 import { denialText, type CommandPolicy } from './native-command-policy.ts';
+import { cardSurfaces, surfaceDetail, type ExecSurfaceGuard, type SurfaceCheck } from './native-exec-surfaces.ts';
 import { projectFilePath } from './native-file-tools.ts';
 import { isSensitiveGitPath, secretPath } from './native-git-tools.ts';
 import type { PermissionSet } from './native-permissions.ts';
@@ -40,6 +41,8 @@ export interface ApproveContext {
 	question?: (questions: AgentQuestion[]) => Promise<QuestionAnswers | undefined>;
 	/** Names of the user-added MCP servers wired into this run; a tool of any other server is not available. */
 	mcpServers?: readonly string[];
+	/** Executable surfaces the user accepted (audit P02); a command that would run a changed definition asks. */
+	surfaces?: ExecSurfaceGuard;
 }
 /** The IDE's decision about one normalized call, before the user is asked (shared by every provider). */
 export type CallVerdict = { verdict: 'allow' } | { verdict: 'deny'; message: string } | { verdict: 'ask'; draft: ApprovalDraft & ApprovalSubject };
@@ -191,10 +194,32 @@ export async function settleVerdict(context: Pick<ApproveContext, 'ask'>, verdic
 	return requestApproval(context.ask, verdict.draft);
 }
 
+/**
+ * `commandVerdict` plus the executable-surface guard (audit P02): when a command of the line would run a definition that changed
+ * since the user accepted it, the verdict becomes a card naming the files, allowed once. `accept` records the new content after a yes.
+ */
+export async function guardedCommandVerdict(context: Pick<ApproveContext, 'policy' | 'surfaces'>, line: string, options: { sandboxed?: boolean; background?: boolean } = {}): Promise<{ verdict: CallVerdict; accept?: () => Promise<void> }> {
+	const verdict = commandVerdict(context, line, options);
+	const segments = context.surfaces && verdict.verdict !== 'deny' ? shellSegments(line)?.segments ?? [] : [];
+	const checks: SurfaceCheck[] = [];
+	for (const words of segments) {
+		const check = await context.surfaces!.check(words[0], words.slice(1));
+		if (check) { checks.push(check); }
+	}
+	if (!checks.length) { return { verdict }; }
+	const changes = [...new Set(checks.flatMap(check => check.changes))];
+	const base = verdict.verdict === 'ask' ? verdict.draft : lineDraft(line);
+	const draft = { ...base, rule: '', noRemember: 'inexact' as const, detail: [...base.detail, ...surfaceDetail(changes)].slice(0, 12), surfaces: cardSurfaces(changes) };
+	return { verdict: { verdict: 'ask', draft }, accept: async () => { for (const check of checks) { await check.accept(); } } };
+}
+
 async function bash(context: ApproveContext, input: Record<string, unknown>): Promise<PromptDecision> {
 	if (typeof input.command !== 'string') { return deny(denialText('invalid')); }
-	const denial = await settleVerdict(context, commandVerdict(context, input.command, { background: input.run_in_background === true }));
-	return denial ? deny(denial) : allow(input);
+	const { verdict, accept } = await guardedCommandVerdict(context, input.command, { background: input.run_in_background === true });
+	const denial = await settleVerdict(context, verdict);
+	if (denial) { return deny(denial); }
+	await accept?.();
+	return allow(input);
 }
 
 async function edit(context: ApproveContext, input: Record<string, unknown>, field: string): Promise<PromptDecision> {

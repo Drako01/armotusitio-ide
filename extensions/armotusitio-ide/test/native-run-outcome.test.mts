@@ -86,7 +86,7 @@ test('the run diff separates files the run changed from the user\'s earlier edit
 		assert.deepEqual(await discardRunChanges(root, summary, new Map(Object.entries(after))), { discarded: ['edited.txt', 'removed.txt'], skipped: ['mine.txt', 'src/new.ts'] });
 		assert.deepEqual(await Promise.all(['edited.txt', 'removed.txt', 'mine.txt', 'draft.txt'].map(name => fs.readFile(path.join(root, name), 'utf8'))), ['edited.txt', 'removed.txt', 'edición del usuario + agente', 'borrador del usuario']);
 		const outside = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-run-diff-nogit-')));
-		try { assert.deepEqual(diffWorkingTree(await captureWorkingTree(outside), await captureWorkingTree(outside)), noGit); }
+		try { assert.deepEqual(diffWorkingTree(await captureWorkingTree(outside), await captureWorkingTree(outside)), { ...noGit, unavailable: 'no-repository' }); }
 		finally { await fs.rm(outside, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 	} finally { await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });

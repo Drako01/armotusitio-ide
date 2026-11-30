@@ -15,6 +15,7 @@ import type { ActivityFeed, ActivityItem } from './native-activity-feed.ts';
 import { captureWorkingTree, diffWorkingTree, type RunDiffSummary } from './native-run-diff.ts';
 import { createCommandPolicy, type CommandPolicyConfig } from './native-command-policy.ts';
 import { runCommand } from './native-command-runner.ts';
+import { surfaceDetail, type ExecSurfaceGuard } from './native-exec-surfaces.ts';
 import { parseMetric } from './native-goal-metric.ts';
 import { captureRefs, editConflicts, gitBlockers } from './native-user-activity.ts';
 import { gitOutput } from './native-git.ts';
@@ -35,6 +36,8 @@ export interface GoalRuntimeDeps {
 	/** Verification gates of the project as commands; empty when the project's own Harness verifies. */
 	gates: Array<{ id: string; command: string; args: string[]; cwd: string }>;
 	policy: CommandPolicyConfig;
+	/** Executable surfaces the user accepted (audit P02): a gate or metric whose definition changed is refused; nobody can be asked mid-goal. */
+	surfaces?: ExecSurfaceGuard;
 	env: NodeJS.ProcessEnv;
 	logDirectory: string;
 	ask(questions: string[]): Promise<string[] | undefined>;
@@ -97,6 +100,8 @@ export function createGoalPorts(deps: GoalRuntimeDeps): GoalPorts {
 		const decision = policy.decide(command, args, cwd);
 		// A gate or metric command still goes through the floor: configuration never bypasses it.
 		if (decision.allowed === false) { return { exitCode: 1, output: 'POLICY_DENIED: ' + decision.reason, timedOut: false }; }
+		const changed = await deps.surfaces?.check(command, args);
+		if (changed) { return { exitCode: 1, output: ['POLICY_DENIED: exec-surface-changed', ...surfaceDetail(changed.changes), 'Next: report these files; the user reviews them and runs the command from the chat, which shows them for approval.'].join('\n'), timedOut: false }; }
 		return runCommand({ root: deps.root, cwd: decision.cwd, command, args, env: deps.env, logDirectory: deps.logDirectory, timeoutSec: 1800 });
 	};
 	return {

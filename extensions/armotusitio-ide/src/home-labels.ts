@@ -2,7 +2,6 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
 
 /** Copy of Inicio's control center (block AC): short sentences that say what is happening and what to do. */
 function inicioLabels(t: any) {
@@ -20,4 +19,4 @@ function inicioLabels(t: any) {
 	};
 }
 
-module.exports = { inicioLabels };
+export { inicioLabels };

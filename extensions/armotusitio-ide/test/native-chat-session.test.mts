@@ -241,11 +241,11 @@ test('new user input suspends a plan; a confirmed identical plan keeps its versi
 		let entered: () => void = () => undefined;
 		const inside = new Promise<void>(resolve => { entered = resolve; });
 		const original = s.runtime.converse;
-		s.runtime.converse = async (provider, instruction, hooks) => {
+		s.runtime.converse = async (provider, instruction, hooks, signal, transport) => {
 			const gate = new Promise<void>(resolve => { release = resolve; });
 			entered();
 			await gate;
-			return original(provider, instruction, hooks);
+			return original(provider, instruction, hooks, signal, transport);
 		};
 		const pending = s.chat.send('S\u00ed, con CUIT');
 		await inside;

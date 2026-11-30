@@ -7,11 +7,13 @@
  * one goal with its environment and delivery, interrupted goals, inline review, decisions and long processes.
  * The guarded agent launch, caches and system commands come from the native integration.
  */
+import type { Uri } from 'vscode';
+import type { VsCode } from './host-types.ts';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import { randomBytes } from 'node:crypto';
-import { currentToolchainEnvironment, pathExists } from './native-toolchain-env.ts';
+import { currentCommandEnvironment, pathExists } from './native-toolchain-env.ts';
 import { detectEcosystems, type Subproject } from './native-ecosystems.ts';
 import type { ActivityFeed } from './native-activity-feed.ts';
 import type { AgentOutcome } from './native-agent-execution.ts';
@@ -20,6 +22,8 @@ import { inCharterScope, type GoalCharter } from './native-goal.ts';
 import { FileGoalJournal, interruptedOnLoad, type GoalState } from './native-goal-journal.ts';
 import { GoalOrchestrator, defaultCharter, type GoalReport } from './native-orchestrator.ts';
 import { createGoalPorts, goalActivityItems, inferGoalOptions } from './native-goal-runtime.ts';
+import type { CommandPolicyConfig } from './native-command-policy.ts';
+import type { ExecSurfaceGuard } from './native-exec-surfaces.ts';
 import { proposeDefinitionOfDone } from './native-dod.ts';
 import type { ResultCache } from './native-result-cache.ts';
 import { runCommand } from './native-command-runner.ts';
@@ -48,7 +52,7 @@ export interface GoalAgentRequest { provider: NativeProvider; readOnly: boolean;
 
 export interface GoalIntegrationDeps {
 	context: Host;
-	vscode: Host;
+	vscode: VsCode;
 	controller: Host;
 	metricsDirectory(root: string): string;
 	ensureTrust(): boolean;
@@ -64,6 +68,8 @@ export interface GoalIntegrationDeps {
 	launchAgent(folder: Host, workRoot: string, request: GoalAgentRequest, scope: { inScope(file: string): boolean; extraEnv: Record<string, string> }): Promise<AgentOutcome>;
 	/** The structured git tools in a delivery worktree, under the permissions of the project it belongs to. */
 	deliveryGitTool(projectRoot: string, worktree: string): DeliveryGitTool;
+	/** The executable-surface guard of a work root (audit P02), shared with the chat and the runner. */
+	execSurfaceGuard(root: string, policy: CommandPolicyConfig): ExecSurfaceGuard;
 }
 
 /** A goal running in this window: how to stop it, its pending question round, and the files the user saved meanwhile. */
@@ -215,7 +221,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		}));
 	}
 	// The explorer marks the files a goal is changing, so the user sees where the Harness works.
-	const decorationsChanged = vscode.EventEmitter ? new vscode.EventEmitter() : undefined;
+	const decorationsChanged = vscode.EventEmitter ? new vscode.EventEmitter<Uri[] | Uri | undefined>() : undefined;
 	if (decorationsChanged && vscode.window.registerFileDecorationProvider) {
 		const working = (file: string): boolean => [...goals.values()].some(goal => !!goal.root && !!goal.files?.has(relativeTo(goal.root, file)));
 		context.subscriptions.push(decorationsChanged, vscode.window.registerFileDecorationProvider({
@@ -313,12 +319,12 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 			const subprojects = await detectEcosystems(workRoot);
 			const config = authority.engine === 'ide-native' ? await bestEffort(loadProjectConfig(workRoot), 'read project configuration') : undefined;
 			environment = await createGoalEnvironment(root, charter, goalId);
-			const baseEnv = (await currentToolchainEnvironment()).env;
+			const baseEnv = (await currentCommandEnvironment()).env;
 			const offline = await syncDependencies(workRoot, subprojects, !!delivery, baseEnv, path.join(storage, goalId + '-sync'));
 			const extraEnv = { ...offline, ...environment?.exports };
 			const ports = createGoalPorts({
 				root: workRoot, projectName: folder.name, charter, goalId, feed: feed(),
-				policy: { subprojects, delegate, extras: deps.commandExtras() }, env: { ...baseEnv, ...extraEnv },
+				policy: { subprojects, delegate, extras: deps.commandExtras() }, surfaces: deps.execSurfaceGuard(workRoot, { subprojects, delegate, extras: [] }), env: { ...baseEnv, ...extraEnv },
 				logDirectory: path.join(storage, goalId + '-logs'),
 				gates: (config?.plan.gates ?? []).map(gate => ({ id: gate.id, command: gate.executable, args: gate.args, cwd: gate.cwd || '.' })),
 				definitionOfDone: await definitionOfDone(workRoot, subprojects),
@@ -409,7 +415,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 			const decisionLog = new DecisionLog(metricsDirectory(root));
 			const active = await decisionLog.relevant();
 			const exportLabel = t('Exportar al repositorio (docs/adr)');
-			const picked = await vscode.window.showQuickPick([{ label: exportLabel, id: '' }, ...active.map(item => ({ label: item.title, description: item.source + ' \u00b7 ' + item.at.slice(0, 10), detail: item.decision, id: item.id }))], { title: t('Decisiones vigentes de {0}', folder.name) });
+			const picked = await vscode.window.showQuickPick<{ label: string; description?: string; detail?: string; id: string }>([{ label: exportLabel, id: '' }, ...active.map(item => ({ label: item.title, description: item.source + ' \u00b7 ' + item.at.slice(0, 10), detail: item.decision, id: item.id }))], { title: t('Decisiones vigentes de {0}', folder.name) });
 			if (!picked) { return; }
 			if (picked.label === exportLabel) { const written = await decisionLog.exportAdrs(path.join(root, 'docs', 'adr')); void vscode.window.showInformationMessage(t('{0} decisiones exportadas a docs/adr.', String(written.length))); return; }
 			const archive = t('Archivar');
@@ -486,7 +492,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		let deliveryChoice: string | undefined = tree;
 		if (git) { deliveryChoice = quick ? inferredChoice : await vscode.window.showQuickPick([branch, published, tree], { title: t('\u00bfC\u00f3mo quer\u00e9s recibir el trabajo?') }); }
 		if (!deliveryChoice) { return { started: false, reason: 'declined' }; }
-		const provider: NativeProvider = vscode.workspace.getConfiguration('atsHarness').get('goalProvider', 'claude') === 'codex' ? 'codex' : 'claude';
+		const provider: NativeProvider = vscode.workspace.getConfiguration('atsHarness').get<string>('goalProvider', 'claude') === 'codex' ? 'codex' : 'claude';
 		const templates = await bestEffort(deps.environmentTemplates(root), 'read environment templates') ?? [];
 		const none = t('Sin entorno ef\u00edmero');
 		const environmentChoice = !quick && templates.length ? await vscode.window.showQuickPick([none, ...templates.map(item => item.name)], { title: t('\u00bfEl objetivo necesita un entorno ef\u00edmero?') }) : none;

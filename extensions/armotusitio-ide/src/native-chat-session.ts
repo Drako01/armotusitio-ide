@@ -15,7 +15,7 @@ import type { DoctorCheck } from './native-machine-doctor.ts';
 import type { NativeProvider } from './native-providers.ts';
 import type { ProviderUsage } from './native-provider-output.ts';
 import { liveQuota, mergeQuota, type ProviderQuota } from './native-quota.ts';
-import { processAlive } from './native-runtime.ts';
+import { processAlive } from './native-durable-fs.ts';
 import { redactSecrets } from './native-redact.ts';
 import { absorbMessages, compactionSplit } from './native-chat-memory.ts';
 import { DecisionLog, decisionsPrompt, type Decision } from './native-decisions.ts';
@@ -95,7 +95,7 @@ export interface ChatRuntime {
 	context(): Promise<ChatProjectContext>;
 	converse(provider: NativeProvider, instruction: string, hooks: ChatRunHooks, signal: AbortSignal, transport?: TurnTransport): Promise<AgentOutcome>;
 	/** `resumeSession` continues the provider session of an earlier partial run (Claude only, structured transport). */
-	implement(request: { provider: NativeProvider; instruction: string; plan: ChatPlan; verificationRevision?: string; resumeSession?: string; transport?: TurnTransport }, hooks: ChatImplementHooks, signal: AbortSignal): Promise<ChatImplementOutcome>;
+	implement(request: { provider: NativeProvider; instruction: string; plan: ChatPlan; verificationRevision?: string; resumeSession?: string; transport?: TurnTransport; failedFirst?: readonly string[] }, hooks: ChatImplementHooks, signal: AbortSignal): Promise<ChatImplementOutcome>;
 	/** Native transport state of `provider` for this conversation; absent or `native: false` means the structured transport. */
 	transport?(provider: NativeProvider, conversationId: string): Promise<TransportState>;
 	/** Fork the native session of `conversationId` into `newConversationId` (the original stays untouched). */
@@ -426,6 +426,14 @@ export class HarnessChatSession {
 		const messageId = message.id;
 		if (this.activity) { return { messageId, discardable: false, reason: this.t('Hay una tarea en curso: esper\u00e1 a que termine o detenela.') }; }
 		if (message.run.discarded) { return { messageId, discardable: false, reason: this.t('Los cambios de la \u00faltima ejecuci\u00f3n ya se descartaron.') }; }
+		if (diff && !diff.available && diff.unavailable) {
+			const why: Record<NonNullable<typeof diff.unavailable>, string> = {
+				'no-repository': this.t('El proyecto no es un repositorio git: el IDE no pudo medir los cambios para deshacerlos.'),
+				'git-failed': this.t('Git no respondi\u00f3 al medir los cambios de la ejecuci\u00f3n, as\u00ed que no se pueden deshacer desde el chat. Revis\u00e1 el estado con git status.'),
+				'too-many-files': this.t('La ejecuci\u00f3n toc\u00f3 demasiados archivos para medirlos uno por uno: revis\u00e1 y deshac\u00e9 los cambios con git.')
+			};
+			return { messageId, discardable: false, reason: why[diff.unavailable] };
+		}
 		if (!diff?.available || diff.count === 0) { return { messageId, discardable: false, reason: this.t('La \u00faltima ejecuci\u00f3n no dej\u00f3 cambios medibles para deshacer.') }; }
 		if (!this.context?.writer || !this.runtime.discard) { return { messageId, discardable: false, reason: this.t('Este proyecto no puede escribir ahora, as\u00ed que tampoco deshacer desde el chat.') }; }
 		return { messageId, discardable: true };
@@ -1032,7 +1040,7 @@ export class HarnessChatSession {
 			};
 			// Implement, verify, classify, correct, verify again (JUN-002): bounded by MAX_CORRECTIONS, stopped by a repeated
 			// failure, and only for failures a code change can fix. The task's approvals stay valid across corrections (JUN-005).
-			type RunRequest = { instruction: string; resumeSession?: string; continued?: boolean; repair?: { attempt: number; max: number } };
+			type RunRequest = { instruction: string; resumeSession?: string; continued?: boolean; repair?: { attempt: number; max: number }; failedFirst?: readonly string[] };
 			const passedGates = new Set<string>();
 			// What the task changed, for corrections and the reviewer's diff: a file created in one run stays "added" after later edits.
 			const changes = new Map<string, RunFileChange>();
@@ -1045,7 +1053,7 @@ export class HarnessChatSession {
 					// A native writer turn continues the conversation's session; everything up to the latest message is in its input.
 					const native = !request.resumeSession && (await this.transportState(provider))?.native;
 					const transport: TurnTransport | undefined = native ? { conversationId: this.conversation.conversationId!, inputRef: this.conversation.messages.at(-1)?.id } : undefined;
-					const result = await this.runtime.implement({ provider, instruction: request.instruction, plan, verificationRevision: context.verification?.revision, ...(request.resumeSession ? { resumeSession: request.resumeSession } : {}), ...(transport ? { transport } : {}) }, hooks, controller.signal);
+					const result = await this.runtime.implement({ provider, instruction: request.instruction, plan, verificationRevision: context.verification?.revision, ...(request.failedFirst ? { failedFirst: request.failedFirst } : {}), ...(request.resumeSession ? { resumeSession: request.resumeSession } : {}), ...(transport ? { transport } : {}) }, hooks, controller.signal);
 					this.noteUsage(provider, result.agent.usage, result.agent.firstTokenMs);
 					await this.noteQuota(provider, result.agent.quota);
 					// The agent result decides first; a passing agent is only as good as its verification.
@@ -1089,7 +1097,7 @@ export class HarnessChatSession {
 					hooks.stage('repairing');
 					if (this.activity) { this.activity.steps = []; this.activity.partial = undefined; }
 					await this.persist();
-					request = { instruction: buildRepairInstruction(plan, failures, next.attempt, next.max, [...changes.keys()]), resumeSession: undefined, continued: true, repair: next };
+					request = { instruction: buildRepairInstruction(plan, failures, next.attempt, next.max, [...changes.keys()]), resumeSession: undefined, continued: true, repair: next, failedFirst: failures.map(item => item.id) };
 				}
 			};
 			await runAndRepair({ instruction, resumeSession: options.resumeSession, continued: options.continued });

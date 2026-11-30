@@ -2,41 +2,40 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const path = require('node:path');
-const fs = require('node:fs/promises');
-const { randomBytes, createHash } = require('node:crypto');
-const { ChatStore, harnessErrorCode, MAX_USER_MESSAGE_CHARS } = require('./native-chat.ts');
-const { HarnessChatSession, describeFailure, chatActivityItems } = require('./native-chat-session.ts');
+import { oneOf, parseChatMessage, type ChatWebviewMessage } from './chat-protocol.ts';
+const CHAT_PROVIDERS = ['codex', 'claude'] as const;
+import * as path from 'node:path';
+import * as fs from 'node:fs/promises';
+import { randomBytes, createHash } from 'node:crypto';
+import { ChatStore, harnessErrorCode, MAX_USER_MESSAGE_CHARS, type ChatMode } from './native-chat.ts';
+import { HarnessChatSession, describeFailure, chatActivityItems, type ChatSnapshot, type HarnessChatSession as ChatSession } from './native-chat-session.ts';
 import type { ActivityFeed } from './native-activity-feed.ts';
-import type { ChatMode } from './native-chat.ts';
-import type { ChatSnapshot, HarnessChatSession as ChatSession } from './native-chat-session.ts';
 import type { ContextIndex, ContextSymbol } from './context-index-types.ts';
-const { parseCodexSandbox, useCodexSandbox } = require('./native-codex-sandbox.ts');
-const { diagnoseProvider } = require('./native-provider-diagnostics.ts');
-const { listProviderModels } = require('./native-provider-models.ts');
-const { authorizeMcpServer } = require('./native-mcp-oauth.ts');
-const { validModel, validEffort } = require('./native-providers.ts');
-const { endpoint } = require('./mcp.ts');
-const { TtlCache } = require('./native-ttl-cache.ts');
-const { chatCommands, commandHelp, runSessionCommand } = require('./native-chat-commands.ts');
-const { resolveMentions, mentionNotice } = require('./native-chat-mentions.ts');
-const { safeChatDraft } = require('./native-chat-draft.ts');
-const { readChatImage } = require('./native-chat-images.ts');
-const { formatUploadSize, saveUploads, uploadSupport, uploadsContext, MAX_UPLOADS, MAX_UPLOAD_BYTES, MAX_UPLOAD_TOTAL_BYTES } = require('./native-chat-uploads.ts');
-const { chooseChatDocument } = require('./native-chat-attachments.ts');
-const { redactSecrets } = require('./native-redact.ts');
-const { captureTerminalOutput } = require('./native-terminal-capture.ts');
-const { resolveSkillInvocation } = require('./native-chat-skills.ts');
-const { ClaudeIntegrationBridge } = require('./native-claude-integrations.ts');
-const { DecisionLog } = require('./native-decisions.ts');
-const { configuredPreset } = require('./native-permissions.ts');
-const { APPROVAL_ANSWERS } = require('./native-approval.ts');
-const { IncrementalContextIndex, IGNORED } = require('./context.ts');
-const { dictationSupported, startDictation } = require('./native-dictation.ts');
-const { buildSetupItems, setupIcon } = require('./native-setup-check.ts');
-const { doctorReport } = require('./native-machine-doctor.ts');
-const { registerRunDiffView, validRunPath, runFileDiff, RUN_DIFF_COMMAND, CHECKPOINT_DIFF_COMMAND } = require('./native-run-diff-view.ts');
+import { parseCodexSandbox, useCodexSandbox } from './native-codex-sandbox.ts';
+import { diagnoseProvider } from './native-provider-diagnostics.ts';
+import { listProviderModels } from './native-provider-models.ts';
+import { authorizeMcpServer } from './native-mcp-oauth.ts';
+import { validModel, validEffort } from './native-providers.ts';
+import { endpoint } from './mcp.ts';
+import { TtlCache } from './native-ttl-cache.ts';
+import { chatCommands, commandHelp, runSessionCommand } from './native-chat-commands.ts';
+import { resolveMentions, mentionNotice } from './native-chat-mentions.ts';
+import { safeChatDraft } from './native-chat-draft.ts';
+import { readChatImage } from './native-chat-images.ts';
+import { formatUploadSize, saveUploads, uploadSupport, uploadsContext, MAX_UPLOADS, MAX_UPLOAD_BYTES, MAX_UPLOAD_TOTAL_BYTES } from './native-chat-uploads.ts';
+import { chooseChatDocument } from './native-chat-attachments.ts';
+import { redactSecrets } from './native-redact.ts';
+import { captureTerminalOutput } from './native-terminal-capture.ts';
+import { resolveSkillInvocation } from './native-chat-skills.ts';
+import { ClaudeIntegrationBridge } from './native-claude-integrations.ts';
+import { DecisionLog } from './native-decisions.ts';
+import { configuredPreset } from './native-permissions.ts';
+import { APPROVAL_ANSWERS } from './native-approval.ts';
+import { IncrementalContextIndex, IGNORED } from './context.ts';
+import { dictationSupported, startDictation } from './native-dictation.ts';
+import { buildSetupItems, setupIcon } from './native-setup-check.ts';
+import { doctorReport } from './native-machine-doctor.ts';
+import { registerRunDiffView, validRunPath, runFileDiff, RUN_DIFF_COMMAND, CHECKPOINT_DIFF_COMMAND } from './native-run-diff-view.ts';
 
 interface ParticipantTurn { token: { isCancellationRequested: boolean }; started: boolean; queued?: string; observe(): void }
 
@@ -381,7 +380,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 		if (!profiles) { return; }
 		const root = folder?.uri.fsPath;
 		const [list, placement] = await Promise.all([profiles.list(), profiles.placement(root)]);
-		for (const provider of ['codex', 'claude']) {
+		for (const provider of ['codex', 'claude'] as const) {
 			const options = await Promise.all(list.filter((profile: any) => profile.provider === provider).map(async (profile: any) => ({ id: profile.id, alias: profile.alias, state: await profiles.authState(profile, process.env) })));
 			accounts[provider] = { options, selected: placement.workspace[provider] ?? placement.defaults[provider] ?? '' };
 			// The model list and default come from the selected account's own settings (its CLAUDE_CONFIG_DIR / CODEX_HOME).
@@ -486,9 +485,9 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			const provider = session.snapshot().provider;
 			const profileId = accounts[provider]?.selected;
 			const document = await chooseChatDocument(root, {
-				workerFile: path.join(__dirname, 'chat-document-worker.mjs'),
-				pdfModule: path.join(__dirname, 'pdfjs', 'pdf.mjs'),
-				pdfWorker: path.join(__dirname, 'pdfjs', 'pdf.worker.mjs')
+				workerFile: path.join(context.extensionUri.fsPath, 'dist', 'chat-document-worker.mjs'),
+				pdfModule: path.join(context.extensionUri.fsPath, 'dist', 'pdfjs', 'pdf.mjs'),
+				pdfWorker: path.join(context.extensionUri.fsPath, 'dist', 'pdfjs', 'pdf.worker.mjs')
 			}, {
 				pick: async () => (await vscode.window.showOpenDialog({
 					canSelectMany: false, filters: { Documents: ['pdf', 'ipynb'] }, defaultUri: vscode.Uri.file(root)
@@ -580,7 +579,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 		if (entry?.loaded) { void entry.session.note(describeFailure(t, error), 'error').catch(() => undefined); }
 		else { void vscode.window.showErrorMessage(t('Chat Harness: {0}', harnessErrorCode(error))); }
 	};
-	const receive = async (message: any, source?: any, participantTurn?: ParticipantTurn) => {
+	const receive = async (message: ChatWebviewMessage, source?: any, participantTurn?: ParticipantTurn) => {
 		const folder = selectedFolder();
 		const action = message?.action;
 		if (action === 'ready') {
@@ -591,7 +590,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			return;
 		}
 		if (action === 'draft') {
-			if (!folder || !vscode.workspace.isTrusted || message.project !== folder.uri.toString() || typeof message.text !== 'string' || message.text.length > MAX_USER_MESSAGE_CHARS) { return; }
+			if (!folder || !vscode.workspace.isTrusted || typeof message.project !== 'string' || message.project !== folder.uri.toString() || typeof message.text !== 'string' || message.text.length > MAX_USER_MESSAGE_CHARS) { return; }
 			const text = safeChatDraft(message.text, MAX_USER_MESSAGE_CHARS);
 			drafts.set(message.project, text);
 			for (const surface of surfaces.keys()) { if (surface !== source) { post({ type: 'draft', project: message.project, text }, surface); } }
@@ -634,7 +633,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 		// Files named in answers open in the editor, only inside the project; a missing file is said, never ignored.
 		if (action === 'openFile') {
 			if (!validRunPath(message.path)) { return; }
-			const line = Number.isSafeInteger(message.line) && message.line > 0 ? message.line - 1 : undefined;
+			const line = typeof message.line === 'number' && Number.isSafeInteger(message.line) && message.line > 0 ? message.line - 1 : undefined;
 			try {
 				await vscode.window.showTextDocument(vscode.Uri.joinPath(folder.uri, message.path), { preview: true, ...(line === undefined ? {} : { selection: new vscode.Range(line, 0, line, 0) }) });
 			} catch {
@@ -652,7 +651,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			return;
 		}
 		if (action === 'checkpointDiff') {
-			if (typeof message.id === 'string' && message.id.length === 36 && validRunPath(message.path) && ['added', 'modified', 'deleted'].includes(message.change)) {
+			if (typeof message.id === 'string' && message.id.length === 36 && typeof message.path === 'string' && validRunPath(message.path) && oneOf(['added', 'modified', 'deleted'] as const, message.change)) {
 				await vscode.commands.executeCommand(CHECKPOINT_DIFF_COMMAND, folder.uri.toString(), message.id, message.path, message.change);
 			}
 			return;
@@ -761,7 +760,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 				controller.goals?.control(message.id, message.control);
 				publish();
 			}
-			if (action === 'approval' && typeof message.id === 'string' && message.id.length <= 64 && APPROVAL_ANSWERS.includes(message.answer)) { await session.resolveApproval(message.id, message.answer); }
+			if (action === 'approval' && typeof message.id === 'string' && message.id.length <= 64 && oneOf(APPROVAL_ANSWERS, message.answer)) { await session.resolveApproval(message.id, message.answer); }
 			// The session validates every answer against the question it asked; anything else is ignored.
 			if (action === 'question' && typeof message.id === 'string' && message.id.length <= 64 && message.answers && typeof message.answers === 'object') { session.resolveQuestion(message.id, message.answers); }
 			if (action === 'questionSkip' && typeof message.id === 'string' && message.id.length <= 64) { session.skipQuestion(message.id); }
@@ -796,15 +795,15 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			}
 			if (action === 'openHome') { await vscode.commands.executeCommand('atsIde.home'); }
 			if (action === 'cancel') { session.cancel(); }
-			if (action === 'provider' && ['codex', 'claude'].includes(message.provider)) { await session.selectProvider(message.provider); }
+			if (action === 'provider' && oneOf(CHAT_PROVIDERS, message.provider)) { await session.selectProvider(message.provider); }
 			if (action === 'accounts') { await vscode.commands.executeCommand('atsHarness.accounts.open'); void refreshAccounts(folder).catch(() => undefined); }
-			if (action === 'account' && profiles && ['codex', 'claude'].includes(message.provider) && typeof message.profileId === 'string' && folder) {
+			if (action === 'account' && profiles && oneOf(CHAT_PROVIDERS, message.provider) && typeof message.profileId === 'string' && folder) {
 				// The choice applies to new runs; a session that already exists keeps the account it started with.
 				if (message.profileId === '') { await profiles.unassign(folder.uri.fsPath, message.provider); }
 				else if ((await profiles.get(message.profileId))?.provider === message.provider) { await profiles.assign(folder.uri.fsPath, message.profileId); }
 				await refreshAccounts(folder);
 			}
-			if (action === 'model' && ['codex', 'claude'].includes(message.provider) && (message.model === '' || validModel(message.model))) {
+			if (action === 'model' && oneOf(CHAT_PROVIDERS, message.provider) && (message.model === '' || validModel(message.model))) {
 				// `true` targets user settings: the model is a personal choice, not a project policy.
 				await vscode.workspace.getConfiguration('atsHarness').update(modelSetting(message.provider), message.model, true);
 				publish(folder);
@@ -812,10 +811,10 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			if (action === 'sandbox' && typeof message.full === 'boolean') {
 				await setCodexFullAccess(message.full);
 			}
-			if (action === 'mode' && ['act', 'ask'].includes(message.mode)) {
+			if (action === 'mode' && oneOf(['act', 'ask'] as const, message.mode)) {
 				await setChatMode(message.mode);
 			}
-			if (action === 'effort' && ['codex', 'claude'].includes(message.provider) && (message.effort === '' || validEffort(message.provider, message.effort))) {
+			if (action === 'effort' && oneOf(CHAT_PROVIDERS, message.provider) && (message.effort === '' || validEffort(message.provider, message.effort))) {
 				await vscode.workspace.getConfiguration('atsHarness').update(effortSetting(message.provider), message.effort, true);
 				publish(folder);
 			}
@@ -896,7 +895,11 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 		const nonce = randomBytes(24).toString('base64');
 		const uri = (name: any) => current.webview.asWebviewUri(vscode.Uri.joinPath(resources, name)).toString();
 		current.webview.html = `<!doctype html><html lang="es-AR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${current.webview.cspSource} data:; style-src ${current.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri('chat.css')}"><title>Chat Harness</title></head><body><div id="app" class="chat-app" data-logo="${uri('logo.png')}"></div><script nonce="${nonce}" src="${current.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'dist', 'chat.js'))}"></script></body></html>`;
-		const subscriptions = [current.webview.onDidReceiveMessage((message: any) => receive(message, current).catch(error => report(selectedFolder(), error)))];
+		const subscriptions = [current.webview.onDidReceiveMessage((raw: unknown) => {
+			// The webview is the untrusted side: only a known action made of plain data is dispatched (audit P09).
+			const message = parseChatMessage(raw);
+			return message ? receive(message, current).catch(error => report(selectedFolder(), error)) : undefined;
+		})];
 		const refreshVisible = (visible: boolean) => {
 			const age = mcpStatus.checkedAt ? Date.now() - Date.parse(mcpStatus.checkedAt) : Infinity;
 			if (visible && mcpStatus.state !== 'checking' && age > 5 * 60 * 1000) { void refreshMcp(); }
@@ -979,4 +982,4 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 	return { receive, ask, act };
 }
 
-module.exports = { createHandler, registerChat, probeMcpConnection, probeProvider, labels };
+export { createHandler, registerChat, probeMcpConnection, probeProvider, labels };

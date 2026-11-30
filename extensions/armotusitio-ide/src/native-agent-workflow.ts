@@ -3,6 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /** Durable, explicit multi-agent handoff orchestration without implicit deployment or Git mutation. */
+import { processAlive } from './native-durable-fs.ts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -418,12 +419,7 @@ export class NativeAgentWorkflow {
 		if (!lock || typeof lock !== 'object' ||
 			!Number.isSafeInteger((lock as { pid?: unknown }).pid) ||
 			(lock as { pid: number }).pid < 1) { throw Error('HARNESS_WORKFLOW_UNSAFE_LOCK'); }
-		try {
-			process.kill((lock as { pid: number }).pid, 0);
-			throw Error('HARNESS_WORKFLOW_ACTIVE_LOCK');
-		} catch (error) {
-			if ((error as NodeJS.ErrnoException).code !== 'ESRCH') { throw error; }
-		}
+		if (processAlive((lock as { pid: number }).pid)) { throw Error('HARNESS_WORKFLOW_ACTIVE_LOCK'); }
 	}
 
 	private async reconcileLocked(): Promise<number> {
@@ -443,12 +439,7 @@ export class NativeAgentWorkflow {
 			const lock = JSON.parse(content) as { pid?: number };
 			if (!Number.isSafeInteger(lock.pid) || lock.pid! < 1) { throw Error('HARNESS_WORKFLOW_UNSAFE_LOCK'); }
 			originalLock = { ino: stat.ino, dev: stat.dev, content };
-			try {
-				process.kill(lock.pid!, 0);
-				throw Error('HARNESS_WORKFLOW_ACTIVE_LOCK');
-			} catch (error) {
-				if ((error as NodeJS.ErrnoException).code !== 'ESRCH') { throw error; }
-			}
+			if (processAlive(lock.pid!)) { throw Error('HARNESS_WORKFLOW_ACTIVE_LOCK'); }
 			// Retain the stale lock until every interrupted record is durably reconciled.
 		} catch (error) {
 			if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { throw error; }

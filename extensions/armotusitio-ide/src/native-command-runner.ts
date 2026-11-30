@@ -12,6 +12,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { resolveNativeCommand, stopProcess } from './native-runtime.ts';
 import { redactSecrets, StreamingSecretRedactor } from './native-redact.ts';
 import { withNodeRuntime } from './native-toolchain-env.ts';
+import type { CommandIsolation, CommandSandbox } from './native-command-sandbox.ts';
 
 /** Last part of the output returned to the agent; the full output goes to the log file. */
 export const RETURNED_OUTPUT_BYTES = 64 * 1024;
@@ -54,6 +55,10 @@ export interface CommandRequest {
 	interactive?: InteractiveIo;
 	/** Called with every piece of output as it arrives (background jobs show the live tail). */
 	observe?: (text: string) => void;
+	/** OS containment (`atsHarness.commandSandbox`); without it the command runs as before and reports `none`. */
+	sandbox?: CommandSandbox;
+	/** Contained, but with network: the policy classed the command as an install, external CLI or transfer. */
+	network?: boolean;
 }
 export interface CommandResult {
 	exitCode: number | null;
@@ -68,6 +73,8 @@ export interface CommandResult {
 	logFile: string;
 	/** Persistence failed; process outcome and sanitized output are still available. */
 	logError?: string;
+	/** The containment the command actually ran under. */
+	isolation: CommandIsolation;
 }
 
 /** An executable named by path (`./gradlew`, `vendor/bin/phpunit`) must be a regular file inside the project. */
@@ -124,8 +131,10 @@ async function runOnce(request: CommandRequest, createLog: (file: string) => fs.
 	// A project Harness resolves `--cwd` against its own root, which it may take from the process directory (for example
 	// `Path.cwd()` in a Python `ide-run`): starting it inside the subfolder made it look for `<cwd>/<cwd>`.
 	const processCwd = request.delegateEntry ? request.root : realCwd;
+	// Containment wraps the resolved process; `required` without an engine throws here, so nothing starts.
+	const launch = request.sandbox ? await request.sandbox.wrap({ root: request.root, cwd: processCwd, executable: resolved.executable, args: resolved.args, env, network: request.network }) : { executable: resolved.executable, args: resolved.args, cwd: processCwd, env, isolation: 'none' as const };
 	return new Promise(resolve => {
-		const child = spawn(resolved.executable, resolved.args, { cwd: processCwd, env, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: [request.interactive ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+		const child = spawn(launch.executable, launch.args, { cwd: launch.cwd, env: launch.env, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: [request.interactive ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
 		let tail = '', outputTail = '', logged = 0, truncated = false, timedOut = false, cancelled = false, done = false, lastOutputAt = Date.now(), prompt: string | undefined;
 		const streams = [0, 1].map(() => ({ decoder: new StringDecoder('utf8'), redactor: new StreamingSecretRedactor() }));
 		const persist = (text: string): void => {
@@ -167,7 +176,9 @@ async function runOnce(request: CommandRequest, createLog: (file: string) => fs.
 			if (done) { return; }
 			done = true; clearTimeout(timer); clearInterval(watcher); stopInput?.(); request.signal?.removeEventListener('abort', onAbort);
 			for (const stream of streams) { persist(stream.redactor.write(stream.decoder.end()) + stream.redactor.end()); }
-			const complete = (): void => { resolve({ exitCode, timedOut, ...(prompt ? { prompt } : {}), cancelled, durationMs: Date.now() - started, output: outputTail, truncated, logFile, ...(logError ? { logError } : {}) }); };
+			const complete = (): void => {
+				resolve({ exitCode, timedOut, ...(prompt ? { prompt } : {}), cancelled, durationMs: Date.now() - started, output: outputTail, truncated, logFile, ...(logError ? { logError } : {}), isolation: launch.isolation });
+			};
 			// Resolve only after bytes have reached the stream, so callers can inspect the saved log immediately.
 			if (log.destroyed) { complete(); } else { log.once('close', complete); log.end(); }
 		};

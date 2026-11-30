@@ -2,10 +2,9 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const { ACTIONS } = require('./core.ts');
-const { nativeRun, progressView } = require('./workflow.ts');
-const { sortActivity } = require('./adapter.ts');
+import { ACTIONS } from './core.ts';
+import { nativeRun, progressView } from './workflow.ts';
+import { sortActivity } from './adapter.ts';
 const key = 'atsHarness.history.v1';
 const states = ['running', 'passed', 'failed', 'cancelled', 'ended', 'unknown'];
 /** Every poll spawns `node` (and the project's own tools): poll rarely when idle, back off on errors. */
@@ -201,4 +200,4 @@ function registerActivity(context: any, controller: any, projects: any, vscode: 
 	void refresh().finally(schedule);
 }
 
-module.exports = { History, POLL, nextDelay, normalizeProgress, readProgress, registerActivity };
+export { History, POLL, nextDelay, normalizeProgress, readProgress, registerActivity };

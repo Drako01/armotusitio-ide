@@ -278,6 +278,22 @@
 					"scope": "application",
 					"description": "Transporte del chat con Claude Code y Codex. Es una preferencia de usuario: un repositorio no puede activarla."
 				},
+				"atsHarness.commandSandbox": {
+					"type": "string",
+					"enum": [
+						"off",
+						"auto",
+						"required"
+					],
+					"enumDescriptions": [
+						"Los comandos del agente corren sin aislamiento del sistema (comportamiento anterior).",
+						"Aísla el disco y oculta las credenciales cuando el equipo tiene un motor (bubblewrap en Linux, sandbox-exec en macOS, la CLI de Codex en Windows); la red queda abierta. Sin motor, los comandos corren sin aislamiento y el resultado lo dice.",
+						"Además corta la red, salvo instalaciones de dependencias, CLIs externas aprobadas y gh. Sin motor disponible el comando no corre, y la terminal visible no se usa."
+					],
+					"default": "auto",
+					"scope": "application",
+					"description": "Aislamiento de los comandos del agente: el proyecto se puede escribir, el resto del disco queda de solo lectura y las carpetas de credenciales quedan ocultas. Es una preferencia de usuario: un repositorio no puede activarla."
+				},
 				"atsHarness.otlpEndpoint": {
 					"type": "string",
 					"default": "",
@@ -856,7 +872,8 @@
 	"scripts": {
 		"compile": "node esbuild.mts",
 		"test": "node --test --test-concurrency=4 test/*.test.cts test/native-*.test.mts",
-		"check": "node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.json && node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.worker.json && node check-resources.mts && node sync-engineering-skills.mts",
+		"test:coverage": "node --test --test-concurrency=4 --experimental-test-coverage --test-coverage-include=src/** --test-coverage-lines=90 --test-coverage-branches=80 --test-coverage-functions=74 test/*.test.cts test/native-*.test.mts",
+		"check": "node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.json && node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.worker.json && node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.webview.json && node ../../node_modules/@typescript/native/bin/tsc --project tsconfig.test.json && node ../../build/oxlint.ts extensions/armotusitio-ide/src extensions/armotusitio-ide/test extensions/armotusitio-ide/resources extensions/armotusitio-ide/extension.ts && node check-resources.mts && node check-l10n.mts && node sync-engineering-skills.mts",
 		"vscode:prepublish": "npm run compile",
 		"check:native-package": "node check-native-package.mts",
 		"check:conformance": "node check-conformance.mts"

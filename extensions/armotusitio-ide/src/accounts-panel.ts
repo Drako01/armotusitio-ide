@@ -6,6 +6,7 @@
  * AI Accounts: the full account manager as an editor tab. The host owns every decision (validation, confirmation, the
  * registry); the webview only draws state and posts a closed set of operations on a profile id. No secret ever reaches it.
  */
+import type { VsCode } from './host-types.ts';
 import * as path from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { profileActions, signingInOf, type ProfileCommandDeps } from './native-profile-commands.ts';
@@ -51,7 +52,7 @@ export function accountsLabels(t: (text: string) => string): AccountsLabels {
 	};
 }
 
-export function registerAccountsPanel(context: Host, vscode: Host, deps: ProfileCommandDeps): void {
+export function registerAccountsPanel(context: Host, vscode: VsCode, deps: ProfileCommandDeps): void {
 	const t: (text: string) => string = vscode.l10n.t;
 	let panel: Host;
 	/** The folder the screen manages when the window has several; chosen in the screen, never guessed. */

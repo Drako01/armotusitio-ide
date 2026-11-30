@@ -6,13 +6,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const path = require('node:path');
-const vm = require('node:vm');
-const { stripTypeScriptTypes } = require('node:module');
+const { createExtension } = require('../src/extension-host.ts');
 
 function harness(trusted = true, notifications = 'errors') {
-	let controller, executed = 0, confirm = 'Run';
+	let controller, executed = 0, confirm = 'Ejecutar';
 	let enabled = true, selection, rejectNotification = false;
 	let available = true, actions = ['check'], failStart = false;
 	let now = 100000;
@@ -46,10 +43,8 @@ function harness(trusted = true, notifications = 'errors') {
 		Task: class { }, ProcessExecution: class { constructor(_file, _args, options) { processOptions.push(options); } }, TaskRevealKind: { Always: 1 }, TaskPanelKind: { New: 1 },
 		tasks: { async executeTask() { executed++; if (failStart) { throw new Error('Cannot start task'); } return execution; }, onDidEndTaskProcess: noopEvent, onDidEndTask: noopEvent }
 	};
-	const module = { exports: {} };
 	const core = { detect: () => available ? ({ root: '/repo', name: 'RedEvent', id: 'redevent', actions }) : null, command: (_, action) => ({ executable: 'pnpm', args: ['harness:' + action], cwd: '/repo' }) };
-	vm.runInNewContext(stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, '../extension.ts'), 'utf8')), { module, Date: clock, require: n => n === './src/adapter.ts' ? require('../src/adapter.ts') : n === 'vscode' ? vscode : n === './src/core.ts' ? core : n === './src/provider.ts' ? { readProvider: async () => provider, selectProvider: async () => { } } : n === './src/home.ts' ? { registerHome() { } } : n === './src/mcp.ts' ? { registerMcp() { } } : n === './src/chat.ts' ? { registerChat() { } } : n === './src/activity.ts' ? { History: require('../src/activity.ts').History, registerActivity() { } } : n === './src/native-integration.ts' ? { registerNativeHarness() { } } : n === './src/native-activity-feed.ts' ? { createActivityFeed: () => ({}) } : { register() { } } });
-	module.exports.activate({ subscriptions: [], workspaceState: { get: () => [], update: async () => { } } });
+	createExtension(vscode, { detect: core.detect, command: core.command, validatePlan: undefined, registerIntegrations() { }, registerHome() { }, registerActivity() { }, registerMcp() { }, registerChat() { }, readProvider: async () => provider, selectProvider: async () => { }, registerNativeHarness() { }, createActivityFeed: () => ({}) }, clock).activate({ subscriptions: [], workspaceState: { get: () => [], update: async () => { } } });
 	return { controller, execution, notices, commands, processOptions, provider: value => { provider = value; }, executed: () => executed, advance: milliseconds => { now += milliseconds; }, confirm: value => { confirm = value; }, mode: value => { notifications = value; }, disable: () => { enabled = false; }, select: value => { selection = value; }, rejectNotification: () => { rejectNotification = true; }, trust: value => { vscode.workspace.isTrusted = value; }, available: value => { available = value; }, actions: value => { actions = value; }, failStart: value => { failStart = value; } };
 }
 
@@ -74,7 +69,7 @@ test('task outcomes distinguish success, failure, missing exit code and confirme
 	}
 	const h = harness();
 	await h.controller.execute(undefined, 'check');
-	h.confirm('Terminate');
+	h.confirm('Terminar');
 	await h.controller.terminate();
 	h.controller.finish(h.execution, 1);
 	states.push(h.controller.jobs.get(h.execution).state);
@@ -105,7 +100,7 @@ test('completion notices respect all modes and distinguish errors, unknown exit 
 			const h = harness(true, mode);
 			await h.controller.execute(undefined, 'check');
 			assert.equal(h.notices.length, 0, 'no notice before completion');
-			if (outcome.cancelled) { h.confirm('Terminate'); await h.controller.terminate(); }
+			if (outcome.cancelled) { h.confirm('Terminar'); await h.controller.terminate(); }
 			h.advance(65000);
 			h.controller.finish(h.execution, outcome.code);
 			h.controller.finish(h.execution, outcome.code);
@@ -185,7 +180,7 @@ test('repeat blocks concurrent confirmation, active tasks and bypass through the
 	const pending = h.controller.repeat(id); await tick();
 	await h.controller.repeat(id); await h.controller.execute(undefined, 'check');
 	assert.equal(h.executed(), 1);
-	confirm('Run'); await pending;
+	confirm('Ejecutar'); await pending;
 	await h.controller.repeat(id); assert.equal(h.executed(), 2);
 	assert.equal(h.controller.launching.size, 0);
 });
@@ -199,7 +194,7 @@ test('repeat releases its launch lock after a startup error and rechecks trust a
 	h.controller.finish(h.execution, 0);
 	let confirm;
 	h.confirm(new Promise(resolve => { confirm = resolve; }));
-	const pending = h.controller.repeat(id); await tick(); h.trust(false); confirm('Run'); await pending;
+	const pending = h.controller.repeat(id); await tick(); h.trust(false); confirm('Ejecutar'); await pending;
 	assert.equal(h.executed(), 3); assert.equal(h.controller.launching.size, 0);
 });
 
@@ -209,7 +204,7 @@ test('cancelled chat requests do not launch tasks before or after the confirmati
 	token.isCancellationRequested = false;
 	let confirm;
 	h.confirm(new Promise(resolve => { confirm = resolve; }));
-	const pending = h.controller.execute(undefined, 'check', token); await tick(); token.isCancellationRequested = true; confirm('Run');
+	const pending = h.controller.execute(undefined, 'check', token); await tick(); token.isCancellationRequested = true; confirm('Ejecutar');
 	await pending; assert.equal(h.executed(), 0); assert.equal(h.controller.launching.size, 0);
 });
 

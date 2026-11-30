@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import type { Host } from '../src/native-harness-services.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
@@ -32,9 +33,9 @@ test('native IDE flow preserves the full configured DAG and isolates two open ro
 		await f.invoke('nativeRunTask', f.roots[0]);
 		await f.invoke('nativeStatus', f.roots[0]);
 		const outcome = JSON.parse(f.documents.at(-1)!.content)[0].attempts.at(-1);
-		assert.deepEqual({ status: outcome.status, gates: outcome.results.map(result => result.id) }, { status: 'passed', gates: ['first', 'second'] });
+		assert.deepEqual({ status: outcome.status, gates: outcome.results.map((result: Host) => result.id) }, { status: 'passed', gates: ['first', 'second'] });
 		const rows = await f.controller.nativeProjects();
-		assert.deepEqual(rows.map(row => row.tasks.length), [1, 0]);
+		assert.deepEqual(rows.map((row: Host) => row.tasks.length), [1, 0]);
 		await f.invoke('nativeStatus', f.roots[0]);
 		assert.equal(JSON.parse(f.documents.at(-1)!.content)[0].plan.gates[0].cwd, 'subproject');
 	} finally { await f.cleanup(); }
@@ -77,7 +78,7 @@ test('restricted workspace, outside root and project authority cannot start a bu
 		await fs.mkdir(path.join(f.roots[0], '.harness'));
 		await f.invoke('nativeNewTask', f.roots[0]);
 		const rows = await f.controller.nativeProjects();
-		assert.deepEqual(rows.map(row => ({ root: row.root, tasks: row.tasks.length })), [{ root: f.roots[1], tasks: 0 }]);
+		assert.deepEqual(rows.map((row: Host) => ({ root: row.root, tasks: row.tasks.length })), [{ root: f.roots[1], tasks: 0 }]);
 		assert.equal((await inspectHarnessAuthority(f.roots[0])).reason, 'project-marker');
 	} finally { await f.cleanup(); }
 });
@@ -104,10 +105,10 @@ test('hybrid project keeps its task engine but exposes native read-only agent re
 		const preview = JSON.parse(f.documents.at(-1)!.content);
 		assert.equal(preview.hybrid, true);
 		assert.equal(preview.executionEnabled, false);
-		assert.deepEqual(preview.skills.map(skill => skill.name), ['security']);
+		assert.deepEqual(preview.skills.map((skill: Host) => skill.name), ['security']);
 		await f.invoke('nativeNewTask', project);
 		const rows = await f.controller.nativeProjects();
-		assert.deepEqual(rows.map(row => row.root), [f.roots[1]]);
+		assert.deepEqual(rows.map((row: Host) => row.root), [f.roots[1]]);
 	} finally { await f.cleanup(); }
 });
 
@@ -115,7 +116,7 @@ test('hybrid projects block native writers before any provider invocation', asyn
 	const f = await fixture();
 	try {
 		await fs.mkdir(path.join(f.roots[0], '.harness'));
-		f.vscode.window.showQuickPick = async (items, options) =>
+		f.vscode.window.showQuickPick = async (items: Host, options: Host) =>
 			options?.title === 'Rol del agente' ? 'implementer' : items[0];
 		await f.invoke('nativeAgentExecute', f.roots[0]);
 		assert.ok(f.notices.some(notice => notice.includes('HARNESS_HYBRID_WRITER_UNAVAILABLE')));
@@ -127,9 +128,9 @@ test('new project harness during approval cannot enable an uncoordinated native 
 	const f = await fixture();
 	try {
 		const root = f.roots[0];
-		f.vscode.window.showQuickPick = async (items, options) =>
+		f.vscode.window.showQuickPick = async (items: Host, options: Host) =>
 			options?.title === 'Rol del agente' ? 'implementer' : items[0];
-		f.vscode.window.showWarningMessage = async (_, __, action) => {
+		f.vscode.window.showWarningMessage = async (_: Host, __: Host, action: Host) => {
 			await fs.mkdir(path.join(root, '.harness'));
 			return action;
 		};
@@ -148,12 +149,12 @@ test('hybrid skill selection refuses content changed during approval without lau
 		await fs.mkdir(dir, { recursive: true });
 		const file = path.join(dir, 'SKILL.md');
 		await fs.writeFile(file, '# Approved conventions');
-		f.vscode.window.showQuickPick = async (items, options) => {
+		f.vscode.window.showQuickPick = async (items: Host, options: Host) => {
 			if (options?.title === 'Rol del agente') { return 'planner'; }
 			if (options?.canPickMany) { return [items[0]]; }
 			return items[0];
 		};
-		f.vscode.window.showWarningMessage = async (_, __, action) => {
+		f.vscode.window.showWarningMessage = async (_: Host, __: Host, action: Host) => {
 			await fs.writeFile(file, '# Mutated conventions');
 			return action;
 		};
@@ -173,7 +174,7 @@ test('hybrid agent refuses more than eight project skills before launching provi
 			await fs.mkdir(dir, { recursive: true });
 			await fs.writeFile(path.join(dir, 'SKILL.md'), '# Skill');
 		}
-		f.vscode.window.showQuickPick = async (items, options) => {
+		f.vscode.window.showQuickPick = async (items: Host, options: Host) => {
 			if (options?.title === 'Rol del agente') { return 'planner'; }
 			if (options?.canPickMany) { return items.slice(0, 9); }
 			return items[0];
@@ -194,7 +195,7 @@ test('Codex-only project exposes its skills to native agent review without a pro
 		const preview = JSON.parse(f.documents.at(-1)!.content);
 		assert.equal(preview.hybrid, false);
 		assert.equal(preview.executionEnabled, false);
-		assert.deepEqual(preview.skills.map(skill => [skill.name, skill.source]), [['security', '.codex/skills']]);
+		assert.deepEqual(preview.skills.map((skill: Host) => [skill.name, skill.source]), [['security', '.codex/skills']]);
 	} finally { await f.cleanup(); }
 });
 
@@ -204,7 +205,7 @@ test('native multi-skill selection rejects duplicated entries before provider in
 		const dir = path.join(f.roots[0], '.codex', 'skills', 'go-api');
 		await fs.mkdir(dir, { recursive: true });
 		await fs.writeFile(path.join(dir, 'SKILL.md'), '# Codex');
-		f.vscode.window.showQuickPick = async (items, options) => {
+		f.vscode.window.showQuickPick = async (items: Host, options: Host) => {
 			if (options?.title === 'Rol del agente') { return 'planner'; }
 			if (options?.canPickMany) { return [items[0], items[0]]; }
 			return items[0];
@@ -221,9 +222,9 @@ test('project guidance changed during consent prevents launching a native agent'
 		const root = f.roots[0];
 		const guide = path.join(root, 'AGENTS.md');
 		await fs.writeFile(guide, '# First version');
-		f.vscode.window.showQuickPick = async (items, options) =>
+		f.vscode.window.showQuickPick = async (items: Host, options: Host) =>
 			options?.title === 'Rol del agente' ? 'planner' : items[0];
-		f.vscode.window.showWarningMessage = async (_, __, action) => {
+		f.vscode.window.showWarningMessage = async (_: Host, __: Host, action: Host) => {
 			await fs.writeFile(guide, '# Changed during approval');
 			return action;
 		};
@@ -239,7 +240,7 @@ test('project guidance metadata is available for review without invoking a provi
 		await fs.writeFile(path.join(f.roots[0], 'AGENTS.md'), '# Team conventions');
 		await f.invoke('nativeAgentReview', f.roots[0]);
 		const review = JSON.parse(f.documents.at(-1)!.content);
-		assert.deepEqual(review.guides.map(guide => guide.path), ['AGENTS.md']);
+		assert.deepEqual(review.guides.map((guide: Host) => guide.path), ['AGENTS.md']);
 		assert.equal(f.documents.at(-1)!.content.includes('Team conventions'), false);
 	} finally { await f.cleanup(); }
 });
@@ -421,7 +422,7 @@ test('IDE trace command exposes executed gate spans without task output', async 
 		await f.invoke('nativeRunTask', f.roots[0]);
 		await f.invoke('nativeTrace', f.roots[0]);
 		const trace = JSON.parse(f.documents.at(-1)!.content);
-		assert.deepEqual({ kinds: trace.spans.map(span => span.kind), statuses: trace.spans.map(span => span.status), lines: trace.summary[0].length },
+		assert.deepEqual({ kinds: trace.spans.map((span: Host) => span.kind), statuses: trace.spans.map((span: Host) => span.status), lines: trace.summary[0].length },
 			{ kinds: ['task', 'gate'], statuses: ['ok', 'ok'], lines: 2 });
 		assert.equal(f.documents.at(-1)!.content.includes(process.version), false);
 	} finally { await f.cleanup(); }
@@ -453,7 +454,7 @@ test('chat runtime converses read-only, then implements an approved plan and run
 		const folder = f.vscode.workspace.workspaceFolders[0];
 		const runtime = f.controller.nativeChatRuntime(folder);
 		const context = await runtime.context();
-		assert.deepEqual({ writer: context.writer, gates: context.verification.gates.map(gate => gate.id) }, { writer: true, gates: ['exists'] });
+		assert.deepEqual({ writer: context.writer, gates: context.verification.gates.map((gate: Host) => gate.id) }, { writer: true, gates: ['exists'] });
 		const hooks = { started() { }, progress() { }, stage() { }, gates() { } };
 		const turn = await runtime.converse('codex', 'Quiero agregar un CRUD de clientes', hooks);
 		assert.equal(turn.status, 'passed');
@@ -462,14 +463,14 @@ test('chat runtime converses read-only, then implements an approved plan and run
 		const { extractChatPlan } = await import('../src/native-chat.ts');
 		const plan = extractChatPlan(turn.output, 1).plan!;
 		const stages: string[] = [];
-		const result = await runtime.implement({ provider: 'codex', instruction: 'Implement the approved plan v1', plan, verificationRevision: context.verification.revision }, { ...hooks, stage: stage => stages.push(stage) }, new AbortController().signal);
+		const result = await runtime.implement({ provider: 'codex', instruction: 'Implement the approved plan v1', plan, verificationRevision: context.verification.revision }, { ...hooks, stage: (stage: Host) => stages.push(stage) }, new AbortController().signal);
 		const digest = (await import('node:crypto')).createHash('sha256').update(root).digest('hex');
 		const storage = path.join(path.dirname(root), 'private', 'native-harness', digest);
 		const { evidence, ...verification } = result.verification;
 		assert.deepEqual({ agent: result.agent.status, verification, stages, held: (await inspectSharedExecutionFence(root, storage)).held, file: await fs.readFile(path.join(root, 'clients.txt'), 'utf8') },
 			{ agent: 'passed', verification: { status: 'passed', gates: [{ id: 'exists', status: 'passed' }], failures: [] }, stages: ['agent', 'verifying'], held: false, file: 'crud' });
 		// The ledger records what the engine executed, with its command and exit code, never the agent's own claims (JUN-003).
-		assert.deepEqual(evidence?.map(entry => ({ gate: entry.gate, status: entry.status, exitCode: entry.exitCode, source: entry.source, command: entry.command?.startsWith('node -e'), timed: !!entry.startedAt && !!entry.finishedAt })),
+		assert.deepEqual(evidence?.map((entry: Host) => ({ gate: entry.gate, status: entry.status, exitCode: entry.exitCode, source: entry.source, command: entry.command?.startsWith('node -e'), timed: !!entry.startedAt && !!entry.finishedAt })),
 			[{ gate: 'exists', status: 'passed', exitCode: 0, source: 'ide-gate', command: true, timed: true }]);
 		// A changed verification plan invalidates the approval before any provider starts.
 		await assert.rejects(runtime.implement({ provider: 'codex', instruction: 'Implement the approved plan v1', plan, verificationRevision: 'f'.repeat(64) }, hooks, new AbortController().signal), /HARNESS_CHAT_VERIFICATION_CHANGED/);
@@ -503,7 +504,7 @@ test('chat runtime streams real intermediate Codex messages, redacted, before th
 		process.env.PATH = bin + path.delimiter + (originalPath || '');
 		const runtime = f.controller.nativeChatRuntime(f.vscode.workspace.workspaceFolders[0]);
 		const streamed: Array<{ text: string; at: number }> = [];
-		const turn = await runtime.converse('codex', 'hola', { started() { }, progress() { }, message: text => streamed.push({ text, at: Date.now() }) });
+		const turn = await runtime.converse('codex', 'hola', { started() { }, progress() { }, message: (text: Host) => streamed.push({ text, at: Date.now() }) });
 		const finished = Date.now();
 		assert.deepEqual({ status: turn.status, output: turn.output, streamed: streamed.map(item => item.text) },
 			{ status: 'passed', output: 'Listo', streamed: ['Revisando con token=[redacted]', 'Listo'] });
@@ -557,7 +558,7 @@ test('review #1/#3/#4: guidance edits keep the run, early cancel never spawns, l
 		// #4: Stop pressed after the writer finished but before gates ran reports them cancelled, never skipped.
 		const late = new AbortController();
 		const result = await runtime.implement(request, { ...hooks, message: () => late.abort() }, late.signal);
-		assert.deepEqual({ agent: result.agent.status, verification: result.verification.status, gates: result.verification.gates.map(gate => gate.status) },
+		assert.deepEqual({ agent: result.agent.status, verification: result.verification.status, gates: result.verification.gates.map((gate: Host) => gate.status) },
 			{ agent: 'passed', verification: 'cancelled', gates: ['cancelled'] });
 	} finally {
 		if (originalPath === undefined) { delete process.env.PATH; } else { process.env.PATH = originalPath; }

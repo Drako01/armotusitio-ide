@@ -56,6 +56,14 @@
 			"downloadUrl": "https://open-vsx.org/api/armotusitio/vinculivo/0.2.1/file/armotusitio.vinculivo-0.2.1.vsix",
 			"repo": "https://github.com/Drako01/vinculivo.git",
 			"license": "MIT"
+		},
+		{
+			"name": "armotusitio.vivativo",
+			"version": "0.1.1",
+			"sha256": "899b77ba745cc705b1557318fccb922dc7b8930fdc3436119e83a7bcc70119e7",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/vivativo/0.1.1/file/armotusitio.vivativo-0.1.1.vsix",
+			"repo": "https://github.com/Drako01/vivativo.git",
+			"license": "MIT"
 		}
 	]
 }

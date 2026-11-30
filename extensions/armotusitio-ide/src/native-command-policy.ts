@@ -421,6 +421,15 @@ function permit(permissions: PermissionSet | undefined, command: string, args: r
 
 /** Floor categories that become a question to the user (instead of a denial) when the run can ask. */
 const APPROVABLE: ReadonlySet<PolicyDenial> = new Set(['dependency-change', 'external-cli', 'script-file', 'unusual-form']);
+/** Floor categories whose purpose is reaching the network: installs, external CLIs and transfers. */
+const NETWORK_DENIALS: ReadonlySet<PolicyDenial> = new Set(['network', 'dependency-change', 'external-cli']);
+/** A command that, once allowed or approved, needs the network to do its job (`npm install`, `gh pr view`); containment keeps its disk limits. */
+export function needsNetwork(command: string, args: readonly string[]): boolean {
+	// `gh` only exists to talk to GitHub, even for the read-only commands the floor allows.
+	if (commandName(command) === 'gh') { return true; }
+	const verdict = floor(command, args);
+	return !!verdict && NETWORK_DENIALS.has(verdict);
+}
 
 /** Whether the project's Harness, the ecosystem presets or the user extras let this command through (after the floor). */
 function allowlisted(config: CommandPolicyConfig, extras: string[][], command: string, args: readonly string[], folder: string): Extract<PolicyDecision, { allowed: true }> | { allowed: false; reason: 'not-allowed' } {

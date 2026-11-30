@@ -28,12 +28,12 @@ const passing = (files = changed('src/sum.ts')): ChatImplementOutcome => ({ agen
 
 async function session(results: ChatImplementOutcome[], extra: Partial<ChatRuntime> = {}) {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-junior-'));
-	const calls: Array<{ kind: string; instruction: string }> = [];
+	const calls: Array<{ kind: string; instruction: string; failedFirst?: readonly string[] }> = [];
 	const runtime: ChatRuntime = {
 		async context() { return { root: '/repo', writer: true, skills: [], guides: [], verification: { revision: 'c'.repeat(64), gates: [{ id: 'test', command: 'npm test' }] } }; },
 		async converse(_provider, instruction, hooks) { calls.push({ kind: 'converse', instruction }); hooks.started(() => undefined); return agent('Respuesta'); },
 		async implement(request, hooks) {
-			calls.push({ kind: 'implement', instruction: request.instruction });
+			calls.push({ kind: 'implement', instruction: request.instruction, failedFirst: request.failedFirst });
 			hooks.started(() => undefined);
 			return results.shift() ?? passing();
 		},
@@ -51,8 +51,8 @@ test('J-02/J-05: a failing test is corrected and verified again with a single pr
 	try {
 		await s.chat.send('Correg\u00ed la suma del carrito', 'act');
 		const [first, second] = runs(s.chat);
-		assert.deepEqual({ calls: s.calls.map(call => call.kind), first: first.outcome?.kind, second: second.outcome?.kind, assurance: second.outcome?.assurance, repair: second.repair, evidence: second.evidence?.[0].status, busy: s.chat.busy },
-			{ calls: ['implement', 'implement'], first: 'failed', second: 'completed', assurance: 'verified', repair: { attempt: 1, max: 2 }, evidence: 'passed', busy: false });
+		assert.deepEqual({ calls: s.calls.map(call => call.kind), failedFirst: s.calls.map(call => call.failedFirst), first: first.outcome?.kind, second: second.outcome?.kind, assurance: second.outcome?.assurance, repair: second.repair, evidence: second.evidence?.[0].status, busy: s.chat.busy },
+			{ calls: ['implement', 'implement'], failedFirst: [undefined, ['test']], first: 'failed', second: 'completed', assurance: 'verified', repair: { attempt: 1, max: 2 }, evidence: 'passed', busy: false });
 		// The correction carries only the classified failure and its output, plus the rule that gates may never be weakened.
 		assert.match(s.calls[1].instruction, /Automatic correction 1 of 2/);
 		assert.match(s.calls[1].instruction, /class="test-failure"/);

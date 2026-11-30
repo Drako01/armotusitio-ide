@@ -2,11 +2,10 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const fs = require('node:fs/promises');
-const path = require('node:path');
-const { activityRank, sortActivity } = require('./presentation.ts');
-const { inspectHarnessAuthority } = require('./native-authority.ts');
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
+import { activityRank, sortActivity } from './presentation.ts';
+import { inspectHarnessAuthority } from './native-authority.ts';
 
 /** Resolve a producer-owned regular entrypoint without following links outside the authorized root. */
 async function nativeEntry(profile: any) {
@@ -28,4 +27,4 @@ function capabilities(value: any) {
 	return { contract: value.contract, version: value.version, operations: Object.keys(value.operations).filter(name => value.operations[name]?.supported === true), hosts: ['project'], unsupported: (value.unsupported || []).map((item: any) => String(item.id)).slice(0, 30) };
 }
 
-module.exports = { nativeEntry, capabilities, activityRank, sortActivity };
+export { nativeEntry, capabilities, activityRank, sortActivity };

@@ -7,11 +7,11 @@
  * detached worktree. Never resets the user's primary checkout or commits changes.
  * A crash during rollback leaves an intent marker and requires manual repair.
  */
+import { safeStorage, writeDurable } from './native-durable-fs.ts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { isCanonicalDirectory } from './native-path.ts';
 import { resolveNativeCommand } from './native-runtime.ts';
 import { listAgentWorktrees, type ManagedWorktree } from './native-agent-worktree.ts';
 import type { SharedExecutionFence } from './native-shared-fence.ts';
@@ -78,14 +78,6 @@ export async function validateManagedWorktree(worktree: ManagedWorktree): Promis
 	const currentCommon = await fs.realpath(path.resolve(root, await git(root, ['rev-parse', '--git-common-dir'])));
 	if (expectedCommon !== currentCommon) { throw Error('HARNESS_CHECKPOINT_REPOSITORY_MISMATCH'); }
 }
-/** Create a private, canonical, non-linked state directory. */
-export async function safeStorage(storage: string): Promise<void> {
-	await fs.mkdir(storage, { recursive: true, mode: 0o700 });
-	const stat = await fs.lstat(storage);
-	if (!stat.isDirectory() || stat.isSymbolicLink() || !await isCanonicalDirectory(storage)) {
-		throw Error('HARNESS_CHECKPOINT_STORAGE_UNSAFE');
-	}
-}
 async function readRecord(file: string): Promise<CheckpointRecord> {
 	const stat = await fs.lstat(file);
 	if (!stat.isFile() || stat.isSymbolicLink() || stat.size > MAX_BYTES) {
@@ -104,19 +96,6 @@ async function readRecord(file: string): Promise<CheckpointRecord> {
 		throw Error('HARNESS_CHECKPOINT_UNSAFE_RECORD');
 	}
 	return item;
-}
-/** fsync a bounded JSON record; non-exclusive writes replace atomically by rename. */
-export async function writeDurable(file: string, value: unknown, exclusive: boolean, maxBytes = MAX_BYTES): Promise<void> {
-	const bytes = JSON.stringify(value);
-	if (Buffer.byteLength(bytes) > maxBytes) { throw Error('HARNESS_CHECKPOINT_UNSAFE_RECORD'); }
-	const target = exclusive ? file : file + '.' + randomUUID() + '.tmp';
-	const handle = await fs.open(target, 'wx', 0o600);
-	try { await handle.writeFile(bytes); await handle.sync(); }
-	finally { await handle.close(); }
-	if (!exclusive) {
-		try { await fs.rename(target, file); }
-		finally { await fs.rm(target, { force: true }); }
-	}
 }
 
 /** Begin only from a clean detached worktree under a currently owned fence. */

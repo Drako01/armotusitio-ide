@@ -10,6 +10,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { authStateLabel, registerProfileCommands, signingInOf } from '../src/native-profile-commands.ts';
 import { ProfileRegistry } from '../src/native-profiles.ts';
+import { fakeVsCode } from './fake-vscode.mts';
 
 interface Terminal { name: string; env: Record<string, string | null>; sent: string[] }
 
@@ -33,7 +34,7 @@ test('adding an account and signing in opens the provider login in a terminal th
 		};
 		let ended = 0;
 		const deps = { registry, rootOf: async () => undefined, showError: (error: unknown) => { throw error; }, onSignInEnded: () => { ended++; } };
-		registerProfileCommands({ subscriptions: [] }, host, deps);
+		registerProfileCommands({ subscriptions: [] }, fakeVsCode(host), deps);
 		await handlers.get('atsHarness.accounts.add')!();
 		const [profile] = await registry.list('claude');
 		const terminal = terminals[0];
@@ -67,13 +68,13 @@ test('after the sign-in terminal closes the account is verified: authenticated o
 				window: {
 					showQuickPick: async () => ({ value: 'claude' }), showInputBox: async () => 'Work', createTerminal: () => terminal,
 					showInformationMessage: async (text: string, action?: string) => { shown.push('info:' + text); return action; },
-					showWarningMessage: async (text: string, action: string) => { shown.push('warn:' + text); return undefined && action; },
+					showWarningMessage: async (text: string) => { shown.push('warn:' + text); return undefined; },
 					onDidCloseTerminal: (listener: (closed: unknown) => void) => { closers.push(listener); return { dispose() { } }; }
 				}
 			};
 			const deps: { registry: ProfileRegistry; rootOf(): Promise<string | undefined>; showError(error: unknown): void; onSignInEnded?(): void } = { registry, rootOf: async () => path.join(base, 'project'), showError: error => { throw error; } };
 			const done = new Promise<void>(resolve => { deps.onSignInEnded = () => resolve(); });
-			registerProfileCommands({ subscriptions: [] }, host, deps);
+			registerProfileCommands({ subscriptions: [] }, fakeVsCode(host), deps);
 			await handlers.get('atsHarness.accounts.add')!();
 			closers[0](terminal);
 			await done;
@@ -103,7 +104,7 @@ test('managing accounts lists them without asking for a folder; only the workspa
 				showInformationMessage: async () => undefined
 			}
 		};
-		registerProfileCommands({ subscriptions: [] }, host, { registry, rootOf: async () => { folderAsks++; return path.join(base, 'project'); }, showError: error => { throw error; } });
+		registerProfileCommands({ subscriptions: [] }, fakeVsCode(host), { registry, rootOf: async () => { folderAsks++; return path.join(base, 'project'); }, showError: error => { throw error; } });
 		await handlers.get('atsHarness.accounts.manage')!();
 		const afterDefault = { asks: folderAsks, isDefault: (await registry.placement()).defaults.claude === profile.id };
 		pickedActions.shift();

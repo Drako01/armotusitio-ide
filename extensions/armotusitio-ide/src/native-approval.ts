@@ -10,6 +10,7 @@
 import { callToolChannel } from './native-tool-server.ts';
 import { familyRule, globalRuleAllowed, suggestRule, whyNotRemembered } from './native-permissions.ts';
 import { redactSecrets } from './native-redact.ts';
+import { MAX_SURFACES, surfaceDetail } from './native-exec-surfaces.ts';
 import type { ApprovalAnswer, ApprovalRequest, PermissionRequest } from './native-permissions-types.ts';
 
 /** Without an answer the request is denied after this long. */
@@ -23,7 +24,11 @@ export const MAX_SHOWN_COMMAND = 3000;
 /** What the tool server asks; the extension assigns the id. */
 export type ApprovalDraft = Omit<ApprovalRequest, 'id'>;
 /** The structured fields the extension derives the "always" rule from; the runner's own `rule` is only a hint and is never trusted. */
-export interface ApprovalSubject { host?: string; server?: string; tool?: string; command?: string; args?: string[]; cwd?: string; path?: string; repo?: string; branch?: string; from?: string; base?: string; prTitle?: string; prBody?: string; action?: string }
+export interface ApprovalSubject {
+	host?: string; server?: string; tool?: string; command?: string; args?: string[]; cwd?: string; path?: string; repo?: string; branch?: string; from?: string; base?: string; prTitle?: string; prBody?: string; action?: string;
+	/** Executable surfaces (`package.json (scripts)`, `Makefile`...) changed since the user last approved what a command runs (audit P02). */
+	surfaces?: string[];
+}
 export type ApprovalAsk = (request: ApprovalDraft & ApprovalSubject) => Promise<ApprovalAnswer>;
 
 const MAX_PENDING_ARGS = 100;
@@ -69,9 +74,12 @@ export function parseApprovalDraft(value: unknown, root?: string): ApprovalDraft
 	if (typeof draft.title !== 'string' || !Array.isArray(draft.detail) || draft.detail.length > 12 || !draft.detail.every(line => typeof line === 'string')) { return undefined; }
 	const request = subjectRequest(draft);
 	if (!request) { return undefined; }
+	const surfaces = draft.surfaces;
+	if (surfaces !== undefined && (request.kind !== 'run' || !Array.isArray(surfaces) || !surfaces.length || surfaces.length > MAX_SURFACES ||
+		!surfaces.every(item => typeof item === 'string' && item.length > 0 && item.length <= 300))) { return undefined; }
 	// A command is shown whole (inline code, a compound line): what the user approves is exactly what runs.
 	const detail = request.kind === 'run'
-		? [...([request.command, ...request.args].join(' ').match(/[\s\S]{1,300}/g) ?? ['']).map((part, index) => (index ? '\u2026 ' : 'command: ') + part), 'cwd: ' + request.cwd.slice(0, 300)]
+		? [...([request.command, ...request.args].join(' ').match(/[\s\S]{1,300}/g) ?? ['']).map((part, index) => (index ? '\u2026 ' : 'command: ') + part), 'cwd: ' + request.cwd.slice(0, 300), ...(surfaces ? surfaceDetail(surfaces) : [])]
 		: request.kind === 'git_branch_create'
 			? ['repository: ' + request.repo, 'new branch: ' + request.branch, 'from: ' + request.from]
 			: request.kind === 'git_pr_upsert'
@@ -79,7 +87,8 @@ export function parseApprovalDraft(value: unknown, root?: string): ApprovalDraft
 				...((request.body.match(/[\s\S]{1,300}/g) ?? ['']).map((part, index) => 'body ' + (index + 1) + ': ' + part))]
 				: draft.detail.map(line => line.slice(0, 400));
 	// Accepting a config change of the repository is about this run only: it is never remembered.
-	const suggested = draft.action === 'repo-drift' ? '' : suggestRule(request, root);
+	// A changed definition is approved as shown, once: a remembered rule must never pre-approve content nobody has seen.
+	const suggested = draft.action === 'repo-drift' || surfaces ? '' : suggestRule(request, root);
 	const rule = redactSecrets(suggested) === suggested ? suggested : '';
 	const noRemember = rule ? undefined : whyNotRemembered(request, root) ?? 'inexact';
 	const family = rule ? familyRule(request, root) : '';

@@ -36,7 +36,7 @@ test('a chat conversation becomes feed items: running work, a plan to approve an
 	const waiting = chatActivityItems(base, { key: 'k', name: 'redevent' }, t);
 	const running = chatActivityItems({ ...base, plan: { ...base.plan!, approvable: false }, activity: { kind: 'executing', provider: 'claude', startedAt: new Date().toISOString(), observedBytes: 0, stage: 'agent', planVersion: 1, partial: 'Analizando\nEscribiendo identity_test.go' } }, { key: 'k', name: 'redevent' }, t);
 	const run = chatMessage('run', 'Voy por la mitad', { run: { planVersion: 1, provider: 'claude', status: 'failed', durationMs: 1000, verification: { status: 'skipped', gates: [] }, outcome: { kind: 'partial', reason: 'max-turns', diff: { available: true, files: [], count: 3 } } } });
-	const partial = chatActivityItems({ ...base, messages: [proposal, run], run: { messageId: run.id, continuable: true, retryable: true } }, { key: 'k', name: 'redevent' }, t);
+	const partial = chatActivityItems({ ...base, messages: [proposal, run], run: { messageId: run.id, continuable: true, retryable: true, discardable: false } }, { key: 'k', name: 'redevent' }, t);
 	assert.deepEqual({
 		waiting: waiting.map(entry => [entry.id, entry.state, entry.needs, entry.actions]),
 		running: running.map(entry => [entry.state, entry.title, entry.detail, entry.actions]),

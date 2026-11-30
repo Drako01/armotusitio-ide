@@ -15,6 +15,7 @@ import type { AgentExecution, AgentOutcome, ToolServerLaunch } from './native-ag
 import type { ApprovalAsk } from './native-approval.ts';
 import type { CommandPolicy } from './native-command-policy.ts';
 import type { PermissionSet } from './native-permissions.ts';
+import type { ExecSurfaceGuard } from './native-exec-surfaces.ts';
 import type { NativeProvider } from './native-providers.ts';
 import { redactSecrets } from './native-redact.ts';
 import type { ChatImage } from './native-chat-images.ts';
@@ -50,7 +51,7 @@ export interface NativeTransportDeps {
 	/** The `ats-runner` tool server of a session; `approve`/`question`/`epoch` reach the current turn through these callbacks. */
 	toolServer(root: string, provider: NativeProvider, role: SessionRole, channel: { approve: ApprovalAsk; question: NonNullable<NativeTurnHooks['question']>; epoch(): number; profileEnvironment?: NodeJS.ProcessEnv; step?(step: ChatStep): void }): Promise<{ launch: ToolServerLaunch; dispose(): Promise<void> }>;
 	/** Policy and permissions of the project, read fresh for each provider-initiated approval. */
-	policy(root: string): Promise<{ policy: CommandPolicy; permissions: PermissionSet }>;
+	policy(root: string): Promise<{ policy: CommandPolicy; permissions: PermissionSet; surfaces?: ExecSurfaceGuard }>;
 	/** Session-level contract and project guidance for this role. */
 	instructions(root: string, provider: NativeProvider, role: SessionRole): Promise<string>;
 	model(provider: NativeProvider): string | undefined;
@@ -314,9 +315,9 @@ export class NativeChatTransport {
 				},
 				async approve(session, call) {
 					const hooks = hooksOf(session);
-					const { policy, permissions } = await deps.policy(session.identity.root);
+					const { policy, permissions, surfaces } = await deps.policy(session.identity.root);
 					return decideProviderCall({
-						root: session.identity.root, policy, permissions, sandboxed: !deps.codexFullAccess(), trusted: () => deps.trusted(session.identity.root),
+						root: session.identity.root, policy, permissions, ...(surfaces ? { surfaces } : {}), sandboxed: !deps.codexFullAccess(), trusted: () => deps.trusted(session.identity.root),
 						ask: async draft => hooks?.approval ? hooks.approval(draft) : 'deny'
 					}, call);
 				},

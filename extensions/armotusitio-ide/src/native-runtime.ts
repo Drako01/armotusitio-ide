@@ -2,6 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+import { processAlive } from './native-durable-fs.ts';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as os from 'node:os';
@@ -89,10 +90,6 @@ export async function resolveNodeRuntime(env: NodeJS.ProcessEnv = process.env, h
 	return { executable: host.execPath, embeddedNode: true };
 }
 
-/** True while `pid` exists on this host (EPERM means it exists but belongs to another user). */
-export function processAlive(pid: number): boolean {
-	try { process.kill(pid, 0); return true; } catch (error) { return (error as NodeJS.ErrnoException).code === 'EPERM'; }
-}
 
 /** Codex's platform packages: its npm wrapper (`codex.js`) only forwards to this binary. */
 const CODEX_WINDOWS_TARGETS: Record<string, { pkg: string; triple: string }> = {

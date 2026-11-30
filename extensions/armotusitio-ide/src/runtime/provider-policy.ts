@@ -8,12 +8,12 @@
  * denials, the project's Harness delegation and permission rules, then the user's card. A sandbox escalation (network,
  * writes outside the project) is always asked and never remembered. Nothing here turns a missing answer into `allow`.
  */
-import { commandVerdict, editVerdict, type ApproveContext, type CallVerdict } from '../native-approve-tool.ts';
+import { editVerdict, guardedCommandVerdict, type ApproveContext, type CallVerdict } from '../native-approve-tool.ts';
 import type { ApprovalDraft, ApprovalSubject } from '../native-approval.ts';
 import type { ApprovalAnswer } from '../native-permissions-types.ts';
 import type { ApprovalVerdict, ToolCall } from './contracts.ts';
 
-export interface ProviderPolicyContext extends Pick<ApproveContext, 'root' | 'policy' | 'permissions'> {
+export interface ProviderPolicyContext extends Pick<ApproveContext, 'root' | 'policy' | 'permissions' | 'surfaces'> {
 	/** Workspace Trust, read at decision time. */
 	trusted(): boolean;
 	/** The provider confines commands in its own sandbox, so a compound line may be offered to the user once. */
@@ -59,7 +59,12 @@ export async function decideProviderCall(context: ProviderPolicyContext, call: T
 	if (!context.trusted()) { return { allowed: false, scope: 'once', reason: 'POLICY_DENIED: untrusted-workspace' }; }
 	try {
 		switch (call.kind) {
-			case 'command': return await settle(context, commandVerdict(context, unwrapShell(call.command ?? ''), { sandboxed: context.sandboxed }));
+			case 'command': {
+				const { verdict, accept } = await guardedCommandVerdict(context, unwrapShell(call.command ?? ''), { sandboxed: context.sandboxed });
+				const answer = await settle(context, verdict);
+				if (answer.allowed) { await accept?.(); }
+				return answer;
+			}
 			case 'file_change': return await settle(context, await editVerdict(context, call.paths ?? []));
 			case 'permissions': {
 				const detail = ['escalation: ' + (call.reason ?? 'more access than the sandbox allows').slice(0, 300), ...(call.paths ?? []).slice(0, 5).map(file => 'path: ' + file), ...(call.cwd ? ['cwd: ' + call.cwd] : [])];

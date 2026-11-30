@@ -25,8 +25,10 @@ const TOOLCHAINS = ['GOPATH', 'GOBIN', 'GOCACHE', 'GOMODCACHE', 'GOROOT', 'GOFLA
 /** Which profile, region and config files cloud CLIs use: settings, never secrets (keys stay in their own credential stores). */
 const CLI_SETTINGS = ['AWS_PROFILE', 'AWS_DEFAULT_PROFILE', 'AWS_REGION', 'AWS_DEFAULT_REGION', 'AWS_CONFIG_FILE', 'AWS_SHARED_CREDENTIALS_FILE', 'AZURE_CONFIG_DIR', 'CLOUDSDK_CONFIG',
 	'CLOUDSDK_CORE_PROJECT', 'KUBECONFIG', 'GH_HOST', 'DOCKER_CONFIG', 'DOCKER_HOST'];
+/** Provider API keys: the provider process needs them; no project command, git hook or terminal does. */
+const PROVIDER_KEYS = ['ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
 /** Provider authentication the CLIs already used before this profile existed. */
-const PROVIDER_AUTH = ['CODEX_HOME', 'ANTHROPIC_API_KEY', 'OPENAI_API_KEY'];
+const PROVIDER_AUTH = ['CODEX_HOME', ...PROVIDER_KEYS];
 const FORBIDDEN_NAME = /TOKEN|SECRET|PASSWORD|PASSWD|CREDENTIAL|PRIVATE_KEY|API_KEY|^AWS_|^AZURE_|^GCP_|^GOOGLE_APPLICATION_CREDENTIALS$|^DATABASE_URL$/i;
 /** A URL with a user or password embedded (`http://user:pass@proxy`). */
 const EMBEDDED_CREDENTIALS = /^[a-z][a-z0-9+.-]*:\/\/[^/\s@]+@/i;
@@ -129,6 +131,21 @@ export async function withNodeRuntime(source: NodeJS.ProcessEnv, host?: NativeRu
 export async function currentToolchainEnvironment(): Promise<ToolchainEnvironment> {
 	const profile = await buildToolchainEnvironment(process.env, process.platform, pathExists, realFolder);
 	return { ...profile, env: await withNodeRuntime(profile.env) };
+}
+
+/**
+ * The environment of project commands, git calls, terminals and the `ats-runner` configuration: the agent environment
+ * without provider API keys, so a test script or hook the agent edited cannot read them. Names compare case-insensitively (Windows).
+ */
+export function commandEnvironment(source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const keys = PROVIDER_KEYS.map(name => name.toLowerCase());
+	return Object.fromEntries(Object.entries(source).filter(([name]) => !keys.includes(name.toLowerCase())));
+}
+
+/** `currentToolchainEnvironment` for project commands (see `commandEnvironment`). */
+export async function currentCommandEnvironment(): Promise<ToolchainEnvironment> {
+	const toolchain = await currentToolchainEnvironment();
+	return { ...toolchain, env: commandEnvironment(toolchain.env) };
 }
 
 /** Default cache folders of each toolchain, unless the environment moves them. */

@@ -2,7 +2,6 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
 const endpoint = 'https://armotusitio.com.ar/backend/api/mcp.php';
 const secretKey = 'atsIde.armotusitioMcp.key';
 
@@ -131,4 +130,4 @@ function registerMcp(context: any, vscode: any) {
 	return { client, enabled, credentialState, onDidChange: events.event };
 }
 
-module.exports = { McpClient, registerMcp, endpoint };
+export { McpClient, registerMcp, endpoint };

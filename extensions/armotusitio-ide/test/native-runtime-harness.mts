@@ -23,7 +23,7 @@ import { parseApprovalDraft, type ApprovalDraft } from '../src/native-approval.t
 import type { ApprovalAnswer } from '../src/native-permissions-types.ts';
 import { openToolChannel } from '../src/native-tool-server.ts';
 import { projectPermissionsDigest } from '../src/native-run-integrity.ts';
-import { processAlive } from '../src/native-runtime.ts';
+import { processAlive } from '../src/native-durable-fs.ts';
 import type { RunnerConfig } from '../src/ats-runner.ts';
 import { ApprovalBroker } from '../src/runtime/approval-broker.ts';
 import { repoFingerprint } from '../src/native-git-tools.ts';
@@ -121,7 +121,8 @@ export async function harness(provider: Provider, extraEnv: Record<string, strin
 			const configFile = path.join(directory, 'runner.json');
 			await fs.writeFile(configFile, JSON.stringify(config));
 			// The runner reads permissions from a throwaway HOME, so the user's own rules never change a scenario's verdicts.
-			const toolServer = { command: process.execPath, args: [RUNNER, configFile], env: fake ? {} : { HOME: home, USERPROFILE: home }, mcpConfigFile: path.join(directory, 'mcp.json') };
+			const serverEnv: Record<string, string> = fake ? {} : { HOME: home, USERPROFILE: home };
+			const toolServer = { command: process.execPath, args: [RUNNER, configFile], env: serverEnv, mcpConfigFile: path.join(directory, 'mcp.json') };
 			await fs.writeFile(toolServer.mcpConfigFile, JSON.stringify({ mcpServers: { ...self.extraMcp, 'ats-runner': { type: 'stdio', command: toolServer.command, args: toolServer.args, env: toolServer.env } } }));
 			// Real providers get the same session contract as the IDE; fakes only need a marker.
 			const instructions = fake ? 'IDE contract (' + role + ')' : agentContract({ provider, role: role === 'writer' ? 'implementer' : 'planner', maxTurns: 40, runner: true, git: role === 'writer', files: role === 'writer', nativeShell: true });

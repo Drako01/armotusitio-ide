@@ -8,6 +8,7 @@
  * restart is reported as lost and never replayed; the next turn resumes the native session by id. A native id that the
  * provider no longer knows starts a new session with an explicit handoff notice, never with invented history.
  */
+import { isUnknownSession } from './provider-errors.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import type { NativeProvider } from '../native-providers.ts';
 import { validateChatImages, type ChatImage } from '../native-chat-images.ts';
@@ -35,9 +36,6 @@ export interface ManagerOptions {
 
 /** A recovery the user must know about (shown as a notice in the chat). */
 export interface RecoveryNotice { kind: 'lost-turn' | 'new-session' | 'resumed' | 'quarantined'; detail?: string }
-
-/** Provider answers that mean "this session/thread id does not exist (any more)". */
-const UNKNOWN_SESSION = /not found|no (?:such )?(?:conversation|session|thread)|unknown (?:thread|session)|does not exist|invalid (?:thread|session)/i;
 
 export class ManagedSession {
 	readonly key: string;
@@ -200,7 +198,7 @@ export class ManagedSession {
 			} catch (error) {
 				if (signal?.aborted) { this.transition('failed'); throw new RuntimeError('RUNTIME_CANCELLED_BEFORE_START'); }
 				// The stored id is unknown to the provider (expired, deleted, other machine): start fresh, say so (R08).
-				if (resume && error instanceof ProviderRequestError && UNKNOWN_SESSION.test(error.providerMessage)) {
+				if (resume && error instanceof ProviderRequestError && isUnknownSession(error.providerMessage)) {
 					await this.manager.store.update(this.key, current => current && { ...current, nativeSessionId: undefined, forkedFrom: undefined, lastInputRef: undefined });
 					this.continued = false;
 					this.notify({ kind: 'new-session', detail: 'unknown-native-session' });

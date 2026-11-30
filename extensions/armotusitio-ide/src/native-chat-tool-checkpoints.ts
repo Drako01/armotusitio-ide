@@ -14,7 +14,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { gitOutput } from './native-git.ts';
 import { captureWorkingTree, diffWorkingTree, type WorkingTreeSnapshot } from './native-run-diff.ts';
-import { safeStorage, writeDurable } from './native-worktree-checkpoint.ts';
+import { safeStorage, writeDurable } from './native-durable-fs.ts';
 import { SECRET_NAME } from './native-sensitive-scope.ts';
 import type { ChatStep } from './native-run-steps.ts';
 

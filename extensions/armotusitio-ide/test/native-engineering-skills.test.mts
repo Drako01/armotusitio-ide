@@ -61,7 +61,7 @@ test('workspace precedence is shared then Codex then Claude then native, case in
 			await fs.mkdir(leaf, { recursive: true }); await fs.writeFile(path.join(leaf, 'SKILL.md'), source);
 		}
 		const catalog = await listEngineeringSkills(root, directory);
-		const chosen = selectEngineeringSkills(catalog, { manual: ['ENGINEERING-PRINCIPLES', 'SAFE-REFACTORING'] });
+		const chosen = selectEngineeringSkills(catalog, { request: '', manual: ['ENGINEERING-PRINCIPLES', 'SAFE-REFACTORING'] });
 		assert.deepEqual({ total: catalog.length, chosen: chosen.skills.map(skill => [skill.name, skill.source]), content: await Promise.all(chosen.skills.map(skill => readEngineeringSkill(root, skill, directory))) }, {
 			total: ENGINEERING_SKILL_NAMES.length, chosen: [['Engineering-Principles', '.agents/skills'], ['safe-refactoring', '.codex/skills']], content: ['.agents', '.codex']
 		});

@@ -2,9 +2,8 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-'use strict';
-const fs = require('node:fs/promises');
-const path = require('node:path');
+import * as fs from 'node:fs/promises';
+import * as path from 'node:path';
 
 /** Accept only producer log references, never paths supplied by the webview. */
 function logReference(value: any) { return typeof value === 'string' && /^\.harness\/logs\/(?:audit\/)?[a-z0-9][a-z0-9._-]{0,159}\.(?:log|json|txt)$/i.test(value); }
@@ -27,4 +26,4 @@ async function readEvidence(root: any, relative: any) {
 	} finally { await file.close(); }
 }
 
-module.exports = { logReference, readEvidence };
+export { logReference, readEvidence };

@@ -1,0 +1,75 @@
+name: ATS Chat Harness real E2E
+# Nightly end-to-end run of the Chat Harness against each real provider (audit P18.2).
+# It spends real model quota: at most ATS_E2E_MAX_CALLS calls per provider, in a throwaway project.
+# A provider without its API key secret is skipped with a visible warning instead of failing every night.
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ats-e2e-nightly
+  cancel-in-progress: false
+jobs:
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: claude
+            cli: '@anthropic-ai/claude-code@2.1.316'
+            secret: ANTHROPIC_API_KEY
+          - provider: codex
+            cli: '@openai/codex@0.166.0'
+            secret: OPENAI_API_KEY
+    steps:
+      - name: Check that the provider key is configured
+        id: key
+        env:
+          KEY: ${{ secrets[matrix.secret] }}
+        run: |
+          if [ -z "$KEY" ]; then
+            echo "::warning title=${{ matrix.provider }} skipped::Add the ${{ matrix.secret }} repository secret to run the real ${{ matrix.provider }} E2E."
+            echo 'configured=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'configured=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.key.outputs.configured == 'true'
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - if: steps.key.outputs.configured == 'true'
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: extensions/armotusitio-ide/package-lock.json
+      - if: steps.key.outputs.configured == 'true'
+        uses: ./.github/actions/setup-pnpm
+      - name: Install the pinned toolchain and extension dependencies (no install scripts)
+        if: steps.key.outputs.configured == 'true'
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          pnpm --dir extensions install --frozen-lockfile --ignore-scripts
+          npm ci --prefix extensions/armotusitio-ide --ignore-scripts --omit=optional --no-audit --no-fund
+      # Exact vendor version: Claude Code's postinstall places its native binary, so install scripts run for this one package only.
+      - name: Install the pinned ${{ matrix.provider }} CLI
+        if: steps.key.outputs.configured == 'true'
+        run: npm install --global '${{ matrix.cli }}'
+      - name: Sign in Codex with the API key
+        if: steps.key.outputs.configured == 'true' && matrix.provider == 'codex'
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+        run: printenv OPENAI_API_KEY | codex login --with-api-key
+      - name: Real end-to-end chat run
+        if: steps.key.outputs.configured == 'true'
+        working-directory: extensions/armotusitio-ide
+        env:
+          ATS_E2E_PROVIDER: ${{ matrix.provider }}
+          ATS_E2E_ACKNOWLEDGE_REAL_MODEL_CALLS: '1'
+          ATS_E2E_MAX_CALLS: '3'
+          ANTHROPIC_API_KEY: ${{ matrix.provider == 'claude' && secrets.ANTHROPIC_API_KEY || '' }}
+        run: node --test --test-name-pattern 'authenticated provider' test/native-chat-e2e.test.mts

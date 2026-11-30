@@ -8,6 +8,7 @@
  * Every approval and question Codex sends goes to the host, which applies the IDE's policy and the user's card; an
  * unanswered or failed request is a denial. Codex keeps its own sandbox; the IDE never widens it.
  */
+import { isThrottled } from './provider-errors.ts';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { resolveNativeCommand } from '../native-runtime.ts';
@@ -299,7 +300,7 @@ class CodexConnection implements AgentConnection {
 		if (!turn) { return; }
 		this.turn = undefined;
 		// An exhausted plan or throttling is reported as such, so the chat can say when to retry or suggest the other provider.
-		const limited = result.error && /usage limit|rate limit|too many requests/i.test(result.error);
+		const limited = isThrottled(result.error);
 		// Child receipts are added to the parent's own report, never invented: without receipts the fields stay absent.
 		const children = [...turn.children.values()];
 		const usage = turn.usage || children.length ? {

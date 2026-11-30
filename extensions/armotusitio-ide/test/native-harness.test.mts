@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { NativeHarness, approvalDigest, validateNativePlan, selectNativeWave } from '../src/native-harness.ts';
+import { NativeHarness, approvalDigest, validateNativePlan, selectNativeWave, prioritizeGates, impactedGates } from '../src/native-harness.ts';
 
 async function fixture() {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-native-test-'));
@@ -29,6 +29,30 @@ test('local task passes without Git or AI and tracks attempts', async () => {
 		assert.equal(done.attempts[0].status, 'passed'); assert.equal(done.attempts[0].results[0].output, 'hello');
 		assert.equal((await f.engine.status(t.id)).active, false);
 	} finally { await f.cleanup(); }
+});
+test('progress is reported once per persisted wave, in plan order, matching the ledger', async () => {
+	const f = await fixture(); try {
+		const plan = { schemaVersion: 1 as const, gates: [{ id: 'first', executable: 'node', args: ['-e', ''] }, { id: 'second', executable: 'node', args: ['-e', ''], dependsOn: ['first'] }] };
+		const t = await f.engine.create('check', plan);
+		const reports: string[][] = [];
+		const done = await f.engine.execute(t.id, approvalDigest(plan, await fs.realpath(f.project)), () => true, undefined, undefined, { onProgress: results => reports.push(results.map(result => result.id + ':' + result.status)) });
+		assert.deepEqual({ reports, ledger: done.attempts[0].results.map(result => result.id) }, { reports: [['first:passed'], ['first:passed', 'second:passed']], ledger: ['first', 'second'] });
+	} finally { await f.cleanup(); }
+});
+test('a repair plan names the failed gates first and keeps the rest in plan order', () => {
+	const gate = (id: string) => ({ id, executable: 'node', args: [] });
+	assert.deepEqual(prioritizeGates({ schemaVersion: 1, gates: ['lint', 'unit', 'build', 'e2e'].map(gate) }, ['e2e', 'unit']).gates.map(item => item.id), ['unit', 'e2e', 'lint', 'build']);
+});
+test('a change affects project-wide gates and the gates of the subprojects it touches (audit R3)', () => {
+	const gate = (id: string, cwd?: string) => ({ id, executable: 'node', args: [], ...(cwd ? { cwd } : {}) });
+	const plan = { schemaVersion: 1 as const, gates: [gate('web', 'apps/web'), gate('api', './apps/api'), gate('lint'), gate('ci', '.github'), gate('root', '.')] };
+	assert.deepEqual({
+		web: impactedGates(plan, ['apps/web/src/app.ts']), windows: impactedGates(plan, ['apps\\api\\main.go']), prefix: impactedGates(plan, ['apps/website/x.ts']),
+		dotFolder: impactedGates(plan, ['.github/workflows/ci.yml']), ordered: prioritizeGates(prioritizeGates(plan, impactedGates(plan, ['apps/api/main.go'])), ['web']).gates.map(item => item.id)
+	}, {
+		web: ['web', 'lint', 'root'], windows: ['api', 'lint', 'root'], prefix: ['lint', 'root'],
+		dotFolder: ['lint', 'ci', 'root'], ordered: ['web', 'api', 'lint', 'root', 'ci']
+	});
 });
 test('untrusted execution and escaped cwd fail closed', async () => {
 	const f = await fixture(); try {

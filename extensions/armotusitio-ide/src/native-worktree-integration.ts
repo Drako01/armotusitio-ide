@@ -14,7 +14,8 @@ import * as path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import type { ManagedWorktree } from './native-agent-worktree.ts';
 import type { SharedExecutionFence } from './native-shared-fence.ts';
-import { digest, managedGit, safeStorage, validateManagedWorktree, writeDurable } from './native-worktree-checkpoint.ts';
+import { digest, managedGit, validateManagedWorktree } from './native-worktree-checkpoint.ts';
+import { safeStorage, writeDurable } from './native-durable-fs.ts';
 
 const UUID = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const SHA = /^[a-f0-9]{40,64}$/i;
