@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { buildToolchainEnvironment, withNodeRuntime } from '../src/native-toolchain-env.ts';
+import { buildToolchainEnvironment, commandEnvironment, withNodeRuntime } from '../src/native-toolchain-env.ts';
 import { buildAgentInvocation } from '../src/native-agent-execution.ts';
 import { useCodexSandbox } from '../src/native-codex-sandbox.ts';
 
@@ -29,6 +29,11 @@ test('the agent environment keeps what toolchains need and never a credential', 
 		},
 		writableRoots: ['C:\\Users\\dev\\AppData\\Local\\go-build', 'C:\\Users\\dev\\go\\pkg\\mod']
 	});
+});
+
+test('project commands get the agent environment without provider API keys, whatever their spelling', () => {
+	const agent = { PATH: 'C:\\bin', CODEX_HOME: 'C:\\codex', ANTHROPIC_API_KEY: 'a', openai_api_key: 'b', HARNESS_HOST: 'claude' };
+	assert.deepStrictEqual(commandEnvironment(agent), { PATH: 'C:\\bin', CODEX_HOME: 'C:\\codex', HARNESS_HOST: 'claude' });
 });
 
 test('only a Codex writer gets the toolchain caches as extra writable folders', () => {

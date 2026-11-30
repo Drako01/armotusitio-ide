@@ -31,7 +31,8 @@ function host(root: string, mcp: { enabled(): boolean; client: { tools(): Promis
 		commandExtras: () => [], providerCallsPer24h: () => 0, resultCache: async () => ({ get: async () => undefined, set: async () => undefined }),
 		environmentTemplates: async () => [], systemExec: async () => ({ exitCode: 0, output: '' }), doctorFor: async () => [], servicePreflight: async () => true,
 		launchAgent: async () => { throw Error('HARNESS_TEST_NO_AGENT'); },
-		deliveryGitTool: () => async () => ({ isError: true, text: 'DENIED: test' })
+		deliveryGitTool: () => async () => ({ isError: true, text: 'DENIED: test' }),
+		execSurfaceGuard: () => ({ check: async () => undefined })
 	};
 	return { folder, prompts, deps, dispose: () => context.subscriptions.forEach(item => item.dispose()) };
 }

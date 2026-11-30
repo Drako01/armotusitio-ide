@@ -33,6 +33,7 @@ import { projectPermissionsDigest } from './native-run-integrity.ts';
 import { MCP_TOOL_PREFIX, type WorkMcpTool } from './native-mcp-bridge.ts';
 import { USER_MCP_TOOL_PREFIX } from './native-user-mcp.ts';
 import { DELEGATE_TOOL } from './native-agent-delegation.ts';
+import { cardSurfaces, createExecSurfaceGuard, surfaceDetail, type ExecSurfaceGuard } from './native-exec-surfaces.ts';
 
 export interface RunnerConfig {
 	schemaVersion: 1;
@@ -72,7 +73,13 @@ export interface RunnerConfig {
 	projectPermissionsBaseline?: string;
 	repoBaseline?: string;
 	protectedBranches?: string[];
+	/** The user's accepted executable surfaces (audit P02), in the IDE's storage; commands with a changed definition ask. */
+	execSurfacesFile?: string;
 }
+
+/** The shared executable-surface guard of this run: the project root plus each detected subproject. */
+const surfaceGuardOf = (config: RunnerConfig): ExecSurfaceGuard | undefined => config.execSurfacesFile
+	? createExecSurfaceGuard(config.root, config.policy.subprojects.map(project => project.path), config.execSurfacesFile) : undefined;
 
 /** Seams for tests; in production the permissions come from the files and approvals from the channel. */
 export interface RunnerDeps { permissions?: PermissionSet; ask?: ApprovalAsk; question?: ApproveContext['question']; terminal?: TerminalRunner; jobs?: JobTable; repairs?: RepairTable; /** Silence before a prompt stops a command; for tests. */ promptIdleMs?: number }
@@ -174,22 +181,38 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 	const permissions = config.permissions || deps.permissions ? await loadRunnerPermissions(config, deps) : undefined;
 	let decision = createCommandPolicy({ ...config.policy, ...(permissions ? { permissions } : {}) }).decide(value.command, args as string[], (value.cwd as string | undefined) ?? '.');
 	const audit = { at: new Date().toISOString(), command: value.command, args, cwd: value.cwd ?? '.', ...(via === 'terminal' ? { via } : {}) };
-	if (decision.allowed === false && decision.reason === 'needs-approval') {
-		// A permission rule said `ask`: the user decides; an unanswered or refused request is a denial the agent must not retry.
-		const denial = await requestApproval(approverOf(config, deps), { kind: 'run', title: 'Run command', rule: decision.rule, command: value.command, args: args as string[], cwd: decision.cwd, detail: ['command: ' + [value.command, ...(args as string[])].join(' ').slice(0, 300), 'cwd: ' + decision.cwd] });
+	const pending = decision.allowed === false && decision.reason === 'needs-approval' ? decision : undefined;
+	const target = decision.allowed ? decision : pending;
+	// A command whose definition (scripts, lockfile, task file) changed since the user accepted it asks, naming the files (audit P02/P05).
+	const surfaces = target ? await surfaceGuardOf(config)?.check(value.command, args as string[]) : undefined;
+	if (target && (pending || surfaces)) {
+		// A permission rule said `ask`, or what the command runs changed: the user decides; an unanswered or refused request is a denial the agent must not retry.
+		const denial = await requestApproval(approverOf(config, deps), {
+			kind: 'run', title: 'Run command', rule: surfaces ? '' : pending?.rule ?? '', command: value.command, args: args as string[], cwd: target.cwd,
+			detail: ['command: ' + [value.command, ...(args as string[])].join(' ').slice(0, 300), 'cwd: ' + target.cwd, ...(surfaces ? surfaceDetail(surfaces.changes) : [])],
+			...(surfaces ? { surfaces: cardSurfaces(surfaces.changes) } : {})
+		});
 		if (denial) {
-			await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, denied: 'not-approved' }) + '\n').catch(() => undefined);
+			await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, denied: surfaces ? 'exec-surface-changed' : 'not-approved', ...(surfaces ? { surfaces: surfaces.changes } : {}) }) + '\n').catch(() => undefined);
 			return { isError: true, text: denial };
 		}
-		decision = { allowed: true, executable: decision.executable, cwd: decision.cwd, delegate: decision.delegate };
+		await surfaces?.accept();
+		decision = { allowed: true, executable: target.executable, cwd: target.cwd, delegate: target.delegate };
 	}
 	if (decision.allowed === false) {
-		await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, denied: decision.reason }) + '\n').catch(() => undefined);
-		return { isError: true, text: denialText(decision.reason) };
+		// `needs-approval` was answered above; only a floor or permission denial reaches this point.
+		const reason = decision.reason === 'needs-approval' ? 'not-allowed' : decision.reason;
+		await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, denied: reason }) + '\n').catch(() => undefined);
+		return { isError: true, text: denialText(reason) };
 	}
 	// Secrets allowed for this exact command come from the keychain through the channel, only into this process.
 	// In the terminal the extension spawns the process, so it adds the secrets and redacts the output itself.
-	const secrets = config.channel && via !== 'terminal' ? await callToolChannel(config.channel.address, config.channel.token, 'secrets', { command: value.command, args, cwd: decision.cwd }).catch(() => ({})) as Record<string, string> : {};
+	// A command still runs when its secrets cannot be read, but the agent and the audit learn why it may fail (audit P14).
+	let secretsFailure: string | undefined;
+	const secrets = config.channel && via !== 'terminal' ? await callToolChannel(config.channel.address, config.channel.token, 'secrets', { command: value.command, args, cwd: decision.cwd })
+		.catch((error: Error) => { secretsFailure = /^HARNESS_[A-Z_]+$/.test(error.message) ? error.message : 'HARNESS_OPERATION_FAILED'; return {}; }) as Record<string, string> : {};
+	if (secretsFailure) { await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, secrets: secretsFailure }) + '\n').catch(() => undefined); }
+	const secretsNote = secretsFailure ? '\n[ats-runner] Development secrets for this command could not be read (' + secretsFailure + '); it ran without them.' : '';
 	if (!await permissionsUntouched(config)) { return { isError: true, text: 'POLICY_DENIED: project-permissions-changed' }; }
 	const request = { command: value.command, args: args as string[], cwd: decision.cwd, timeoutSec: value.timeoutSec as number | undefined, delegate: !!(decision.delegate && config.delegateEntry) };
 	if (via === 'job') {
@@ -226,7 +249,7 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 		? '\n[ats-runner] Budget: about ' + Math.max(0, config.maxTurns - calls) + ' turns left. Leave the work consistent and write the report now.' : '';
 	return {
 		isError: result.exitCode !== 0,
-		text: status + ' \u00b7 ' + (result.durationMs / 1000).toFixed(1) + ' s' + (result.truncated ? ' \u00b7 output truncated, full log: ' + result.logFile : '') + '\n' + (result.output || '(no output)') + prompted + budget
+		text: status + ' \u00b7 ' + (result.durationMs / 1000).toFixed(1) + ' s' + (result.truncated ? ' \u00b7 output truncated, full log: ' + result.logFile : '') + '\n' + (result.output || '(no output)') + prompted + secretsNote + budget
 	};
 }
 
@@ -349,7 +372,8 @@ export async function handleGit(config: RunnerConfig, name: string, input: unkno
 export async function handleApprove(config: RunnerConfig, input: unknown, deps: RunnerDeps = {}): Promise<PromptDecision> {
 	if (!await permissionsUntouched(config)) { return { behavior: 'deny', message: 'POLICY_DENIED: project-permissions-changed' }; }
 	const permissions = await loadRunnerPermissions(config, deps);
-	const decision = await decidePermissionPrompt({ root: config.root, policy: createCommandPolicy({ ...config.policy, permissions }), permissions, ask: approverOf(config, deps), question: questionerOf(config, deps), mcpServers: config.mcpServers }, input);
+	const surfaces = surfaceGuardOf(config);
+	const decision = await decidePermissionPrompt({ root: config.root, policy: createCommandPolicy({ ...config.policy, permissions }), permissions, ask: approverOf(config, deps), question: questionerOf(config, deps), mcpServers: config.mcpServers, ...(surfaces ? { surfaces } : {}) }, input);
 	const request = (input ?? {}) as { tool_name?: unknown };
 	await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ at: new Date().toISOString(), tool: 'approve', for: String(request.tool_name).slice(0, 60), outcome: decision.behavior === 'allow' ? 'ALLOWED' : decision.message.split('\n', 1)[0] }) + '\n').catch(() => undefined);
 	return decision;
