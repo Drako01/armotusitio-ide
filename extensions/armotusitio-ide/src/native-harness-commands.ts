@@ -163,11 +163,11 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const chosen = await choose(requested, true);
 			if (!chosen) { return; }
 			const root = await fs.realpath(chosen.folder.uri.fsPath);
-			const provider = await vscode.window.showQuickPick(['codex', 'claude'], { title: 'Select AI provider (review only)' }) as NativeProvider | undefined;
+			const provider = await vscode.window.showQuickPick(['codex', 'claude'], { title: vscode.l10n.t('Eleg\u00ed el proveedor de IA (solo revisi\u00f3n)') }) as NativeProvider | undefined;
 			if (!provider) { return; }
-			const role = await vscode.window.showQuickPick(['planner', 'implementer', 'reviewer'], { title: 'Select agent role' }) as AgentRole | undefined;
+			const role = await vscode.window.showQuickPick(['planner', 'implementer', 'reviewer'], { title: vscode.l10n.t('Eleg\u00ed el rol del agente') }) as AgentRole | undefined;
 			if (!role) { return; }
-			const instruction = await vscode.window.showInputBox({ title: 'Agent instruction (not submitted to the provider)', prompt: 'Describe the proposed task. No AI execution will occur.' });
+			const instruction = await vscode.window.showInputBox({ title: vscode.l10n.t('Instrucci\u00f3n del agente (no se env\u00eda al proveedor)'), prompt: vscode.l10n.t('Describ\u00ed la tarea propuesta. No se ejecuta ninguna IA.') });
 			if (!instruction) { return; }
 			const readOnly = role !== 'implementer';
 			const projectHarness = (await inspectHarnessAuthority(root)).engine === 'project';
@@ -188,18 +188,18 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 
 	context.subscriptions.push(vscode.commands.registerCommand('atsHarness.nativeAgentExecute', async (requested?: string) => {
 		try {
-			if (!ensureTrust()) { vscode.window.showWarningMessage('Se requiere un workspace confiable.'); return; }
+			if (!ensureTrust()) { vscode.window.showWarningMessage(vscode.l10n.t('Se requiere un workspace confiable.')); return; }
 			const chosen = await choose(requested, true); if (!chosen) { return; }
 			const root = await fs.realpath(chosen.folder.uri.fsPath);
 			if (executions.runningAgents.has(root) || executions.pendingAgents.has(root) || executions.runningWorkflows.has(root) || executions.pendingWorkflows.has(root) || executions.running.has(chosen.folder.uri.toString())) { throw Error('HARNESS_ALREADY_RUNNING'); }
-			const provider = await vscode.window.showQuickPick(['codex', 'claude'], { title: 'Proveedor de IA local' }) as NativeProvider | undefined;
+			const provider = await vscode.window.showQuickPick(['codex', 'claude'], { title: vscode.l10n.t('Proveedor de IA local') }) as NativeProvider | undefined;
 			if (!provider) { return; }
-			const role = await vscode.window.showQuickPick(['planner', 'implementer', 'reviewer'], { title: 'Rol del agente' }) as AgentRole | undefined;
+			const role = await vscode.window.showQuickPick(['planner', 'implementer', 'reviewer'], { title: vscode.l10n.t('Rol del agente') }) as AgentRole | undefined;
 			if (!role) { return; }
 			const projectHarness = (await inspectHarnessAuthority(root)).engine === 'project';
 			// Hybrid mode is intentionally read-only until shared writer fencing is implemented.
 			if (projectHarness && role === 'implementer') { throw Error('HARNESS_HYBRID_WRITER_UNAVAILABLE'); }
-			const requestedInstruction = await vscode.window.showInputBox({ title: 'Instrucci\u00f3n del agente', prompt: 'Describ\u00ed una tarea acotada. No incluyas credenciales.' });
+			const requestedInstruction = await vscode.window.showInputBox({ title: vscode.l10n.t('Instrucci\u00f3n del agente'), prompt: vscode.l10n.t('Describ\u00ed una tarea acotada. No incluyas credenciales.') });
 			if (!requestedInstruction) { return; }
 			const guides = await listProjectGuides(root);
 			const selectedProjectSkills: ProjectSkill[] = [];
@@ -242,7 +242,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 				command: invocation.executable, args: invocation.args, instruction, warning: 'Este proceso puede consumir tokens e interactuar con el workspace. Los l\u00edmites de aislamiento dependen del proveedor.'
 			}, null, 2);
 			await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'json', content: preview }), { preview: true });
-			const approved = await vscode.window.showWarningMessage('\u00bfEjecutar este agente local con los permisos indicados? Sin autorizaci\u00f3n no se inicia ning\u00fan proveedor.', { modal: true }, 'Ejecutar agente');
+			const approved = await vscode.window.showWarningMessage(vscode.l10n.t('\u00bfEjecutar este agente local con los permisos indicados? Sin autorizaci\u00f3n no se inicia ning\u00fan proveedor.'), { modal: true }, 'Ejecutar agente');
 			if (approved !== 'Ejecutar agente' || !authorized(chosen.folder) || await fs.realpath(root) !== root) { return; }
 			const currentAuthority = await inspectHarnessAuthority(root);
 			if (currentAuthority.reason === 'project-path-unsafe') { throw Error('HARNESS_PROJECT_AUTHORITY_UNSAFE'); }
@@ -260,7 +260,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 				language: 'json',
 				content: JSON.stringify({ role, provider, ...result }, null, 2)
 			}), { preview: true });
-			vscode.window.showInformationMessage('Agente finalizado: ' + result.status);
+			vscode.window.showInformationMessage(vscode.l10n.t('Agente finalizado: {0}', result.status));
 		} catch (error) { showError(error); } finally { controller.refresh(); }
 	}));
 
@@ -270,14 +270,14 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 		let isolation: ManagedWorktree | undefined;
 		let launched = false;
 		try {
-			if (!ensureTrust()) { vscode.window.showWarningMessage('Se requiere un workspace confiable.'); return; }
+			if (!ensureTrust()) { vscode.window.showWarningMessage(vscode.l10n.t('Se requiere un workspace confiable.')); return; }
 			const chosen = await choose(requested); if (!chosen) { return; }
 			root = await fs.realpath(chosen.folder.uri.fsPath);
 			if (executions.runningAgents.has(root) || executions.pendingAgents.has(root) || executions.runningWorkflows.has(root) || executions.pendingWorkflows.has(root) || executions.running.has(chosen.folder.uri.toString())) {
 				throw Error('HARNESS_ALREADY_RUNNING');
 			}
 			// `adaptive` is last so the manual choices keep their position: it assigns providers from live availability.
-			const choice = await vscode.window.showQuickPick(['codex', 'claude', 'adaptive'], { title: 'Proveedor para el workflow multiagente' }) as NativeProvider | 'adaptive' | undefined;
+			const choice = await vscode.window.showQuickPick(['codex', 'claude', 'adaptive'], { title: vscode.l10n.t('Proveedor para el workflow multiagente') }) as NativeProvider | 'adaptive' | undefined;
 			if (!choice) { return; }
 			const provider: NativeProvider = choice === 'adaptive' ? 'codex' : choice;
 			const reviewerMode = choice === 'adaptive' ? { value: 'same' } : await vscode.window.showQuickPick([
@@ -286,7 +286,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			], { title: 'Independencia del agente revisor' });
 			if (!reviewerMode) { return; }
 			const reviewerProvider: NativeProvider = reviewerMode.value === 'cross' ? (provider === 'codex' ? 'claude' : 'codex') : provider;
-			const instruction = await vscode.window.showInputBox({ title: 'Objetivo del workflow (plan \u2192 implementaci\u00f3n \u2192 revisi\u00f3n)', prompt: 'Describ\u00ed el alcance espec\u00edfico; no ingreses secretos.' });
+			const instruction = await vscode.window.showInputBox({ title: vscode.l10n.t('Objetivo del workflow (plan \u2192 implementaci\u00f3n \u2192 revisi\u00f3n)'), prompt: vscode.l10n.t('Describ\u00ed el alcance espec\u00edfico; no ingreses secretos.') });
 			if (!instruction) { return; }
 			const mode = await vscode.window.showQuickPick([
 				{ label: 'Git worktree aislado (recomendado)', value: 'worktree' },
@@ -295,7 +295,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			if (!mode) { return; }
 			let executionRoot = root;
 			if (mode.value === 'worktree') {
-				if (await vscode.window.showWarningMessage('Crear un Git worktree desacoplado de tu checkout? Puede necesitar instalar dependencias. No modifica main ni realiza commits.', { modal: true }, 'Crear worktree') !== 'Crear worktree') { return; }
+				if (await vscode.window.showWarningMessage(vscode.l10n.t('Crear un Git worktree desacoplado de tu checkout? Puede necesitar instalar dependencias. No modifica main ni realiza commits.'), { modal: true }, 'Crear worktree') !== 'Crear worktree') { return; }
 				if (!authorized(chosen.folder)) { return; }
 				isolation = await createAgentWorktree(root, worktreeStorage(root, 'isolated'));
 				executionRoot = isolation.root;
@@ -313,7 +313,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 					notice: mode.value === 'worktree' ? 'La IA operar\u00e1 \u00fanicamente en este checkout Git separado; se conservar\u00e1 despu\u00e9s para revisar los cambios. No se hace commit ni merge.' : 'La IA operar\u00e1 sobre el workspace actual sin aislamiento de archivos. No se hace commit ni merge.'
 				}, null, 2)
 			}), { preview: true });
-			const approved = await vscode.window.showWarningMessage('Autorizar plan, implementaci\u00f3n, revisi\u00f3n y hasta un ciclo correctivo adicional (m\u00e1ximo 5 invocaciones de IA)? Revis\u00e1 el plan antes de continuar.', { modal: true }, 'Autorizar workflow');
+			const approved = await vscode.window.showWarningMessage(vscode.l10n.t('Autorizar plan, implementaci\u00f3n, revisi\u00f3n y hasta un ciclo correctivo adicional (m\u00e1ximo 5 invocaciones de IA)? Revis\u00e1 el plan antes de continuar.'), { modal: true }, 'Autorizar workflow');
 			if (approved !== 'Autorizar workflow' || !authorized(chosen.folder) || await fs.realpath(chosen.folder.uri.fsPath) !== root) { return; }
 			if (executions.runningAgents.has(root) || executions.pendingAgents.has(root) || executions.runningWorkflows.has(root) || executions.pendingWorkflows.has(root) || executions.running.has(chosen.folder.uri.toString())) {
 				throw Error('HARNESS_ALREADY_RUNNING');
@@ -358,7 +358,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 				const outcome = await run.result;
 				if (authorized(chosen.folder)) {
 					await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'json', content: JSON.stringify({ ...outcome, ...(checkpoint ? { checkpointId: checkpoint.id } : {}) }, null, 2) }), { preview: true });
-					vscode.window.showInformationMessage('Workflow multiagente finalizado: ' + outcome.status + (isolation ? '. Worktree conservado: ' + isolation.root : ''));
+					vscode.window.showInformationMessage(isolation ? vscode.l10n.t('Workflow multiagente finalizado: {0}. Worktree conservado: {1}', outcome.status, isolation.root) : vscode.l10n.t('Workflow multiagente finalizado: {0}', outcome.status));
 				}
 			} finally { unsubscribeEvents(); executions.runningWorkflows.delete(root); controller.refresh(); }
 		} catch (error) { showError(error); }
@@ -366,7 +366,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			if (root) { executions.pendingWorkflows.delete(root); }
 			if (isolation && !launched) {
 				try { await removeCleanAgentWorktree(isolation); }
-				catch { void vscode.window.showWarningMessage('El worktree no se pudo retirar autom\u00e1ticamente. Revis\u00e1 git worktree list.'); }
+				catch { void vscode.window.showWarningMessage(vscode.l10n.t('El worktree no se pudo retirar autom\u00e1ticamente. Revis\u00e1 git worktree list.')); }
 			}
 			controller.refresh();
 		}
@@ -436,13 +436,14 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			if (executions.runningWorkflows.has(root) || executions.pendingWorkflows.has(root)) { throw Error('HARNESS_WORKFLOW_ALREADY_RUNNING'); }
 			const storage = worktreeStorage(root, 'isolated');
 			const list = await listAgentWorktrees(root, storage);
-			if (!list.length) { vscode.window.showInformationMessage('No hay Git worktrees administrados por el Harness.'); return; }
-			const selected = await vscode.window.showQuickPick(list.map(worktree => ({ label: worktree.id, description: worktree.root, worktree })), { title: 'Retirar \u00fanicamente un worktree limpio' });
+			if (!list.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay Git worktrees administrados por el Harness.')); return; }
+			const selected = await vscode.window.showQuickPick(list.map(worktree => ({ label: worktree.id, description: worktree.root, worktree })), { title: vscode.l10n.t('Retirar \u00fanicamente un worktree limpio') });
 			if (!selected) { return; }
-			if (await vscode.window.showWarningMessage('Eliminar el worktree ' + selected.worktree.root + '? Se rechazar\u00e1 si contiene cambios.', { modal: true }, 'Retirar worktree limpio') !== 'Retirar worktree limpio') { return; }
+			const retire = vscode.l10n.t('Retirar worktree limpio');
+			if (await vscode.window.showWarningMessage(vscode.l10n.t('\u00bfEliminar el worktree {0}? Se rechazar\u00e1 si contiene cambios.', selected.worktree.root), { modal: true }, retire) !== retire) { return; }
 			if (!authorized(chosen.folder)) { return; }
 			await removeCleanAgentWorktree(selected.worktree);
-			vscode.window.showInformationMessage('Worktree limpio retirado.');
+			vscode.window.showInformationMessage(vscode.l10n.t('Worktree limpio retirado.'));
 		} catch (error) { showError(error); } finally { controller.refresh(); }
 	}));
 	const assertTrustedReader = (folder: Host): void => { if (!ensureTrust() || !authorized(folder)) { throw Error('HARNESS_UNTRUSTED_WORKSPACE'); } };
@@ -478,13 +479,13 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const root = await fs.realpath(chosen.folder.uri.fsPath);
 			assertIdle(root, chosen.folder);
 			const checkpoints = await listToolCheckpoints(chosen.folder, root);
-			if (!checkpoints.length) { vscode.window.showInformationMessage('No hay checkpoints granulares seguros disponibles.'); return; }
+			if (!checkpoints.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay checkpoints granulares seguros disponibles.')); return; }
 			const selected = await vscode.window.showQuickPick(checkpoints.map(item => ({
 				label: item.stepId.slice(0, 64), description: item.kind + ' \u00b7 ' + item.files.length + ' archivos \u00b7 ' + item.at + (item.turnId ? ' \u00b7 turno ' + item.turnId.slice(0, 8) + ' #' + String(item.sequence ?? 1) : ''), checkpoint: item
 			})), { title: 'Restaurar una herramienta del Chat Harness' });
 			if (!selected) { return; }
 			const outcome = await restoreToolCheckpoint(chosen.folder, root, selected.checkpoint.id);
-			if (outcome) { void vscode.window.showInformationMessage('Checkpoint: ' + outcome.restored.length + ' restaurados; ' + outcome.skipped.length + ' preservados por conflicto.'); }
+			if (outcome) { void vscode.window.showInformationMessage(vscode.l10n.t('Checkpoint: {0} restaurados; {1} preservados por conflicto.', String(outcome.restored.length), String(outcome.skipped.length))); }
 		} catch (error) { showError(error); } finally { controller.refresh(); }
 	}));
 	// The chat's `/checkpoints` shares the command's listing, confirmation, fence and lease: one restore path.
@@ -503,15 +504,15 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const root = await fs.realpath(chosen.folder.uri.fsPath);
 			assertIdle(root, chosen.folder);
 			const worktrees = await listAgentWorktrees(root, worktreeStorage(root, 'isolated'));
-			if (!worktrees.length) { vscode.window.showInformationMessage('No hay worktrees administrados para recuperar.'); return; }
+			if (!worktrees.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay worktrees administrados para recuperar.')); return; }
 			const chosenWorktree = await vscode.window.showQuickPick(
 				worktrees.map(worktree => ({ label: worktree.id, description: worktree.root, worktree })),
 				{ title: 'Worktree administrado para rollback expl\u00edcito' });
 			if (!chosenWorktree) { return; }
 			const checkpointDir = path.join(metricsDirectory(root), 'checkpoints');
 			const ids = await listRecordIds(checkpointDir, 'HARNESS_CHECKPOINT_HISTORY_TOO_LARGE');
-			if (!ids.length) { vscode.window.showInformationMessage('No hay checkpoints para recuperar.'); return; }
-			const id = await vscode.window.showQuickPick(ids, { title: 'Seleccion\u00e1 el checkpoint del worktree' });
+			if (!ids.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay checkpoints para recuperar.')); return; }
+			const id = await vscode.window.showQuickPick(ids, { title: vscode.l10n.t('Seleccion\u00e1 el checkpoint del worktree') });
 			if (!id) { return; }
 			const confirmation = await vscode.window.showWarningMessage(
 				'ROLLBACK DESTRUCTIVO: descartar cambios rastreados y archivos nuevos NO ignorados solo en ' +
@@ -521,7 +522,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const fence = await acquireSharedExecutionFence(root, metricsDirectory(root), 'native-workflow');
 			try {
 				const result = await rollbackWorktreeCheckpoint(chosenWorktree.worktree, checkpointDir, id, fence, true);
-				vscode.window.showInformationMessage('Rollback de worktree completado: ' + result.id);
+				vscode.window.showInformationMessage(vscode.l10n.t('Rollback de worktree completado: {0}', result.id));
 			} finally { await fence.release(); }
 		} catch (error) { showError(error); } finally { controller.refresh(); }
 	}));
@@ -534,15 +535,15 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			if ((await inspectHarnessAuthority(root)).engine === 'project') { throw Error('HARNESS_HYBRID_WRITER_UNAVAILABLE'); }
 			assertIdle(root, chosen.folder);
 			const worktrees = await listAgentWorktrees(root, worktreeStorage(root, 'isolated'));
-			if (!worktrees.length) { vscode.window.showInformationMessage('No hay worktrees administrados para integrar.'); return; }
+			if (!worktrees.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay worktrees administrados para integrar.')); return; }
 			const chosenWorktree = await vscode.window.showQuickPick(
 				worktrees.map(worktree => ({ label: worktree.id, description: worktree.root, worktree })),
 				{ title: 'Worktree revisado a integrar en el checkout principal' });
 			if (!chosenWorktree) { return; }
 			const checkpointDir = path.join(metricsDirectory(root), 'checkpoints');
 			const ids = await listRecordIds(checkpointDir, 'HARNESS_CHECKPOINT_HISTORY_TOO_LARGE');
-			if (!ids.length) { vscode.window.showInformationMessage('No hay checkpoints base para integrar.'); return; }
-			const id = await vscode.window.showQuickPick(ids, { title: 'Checkpoint base del worktree' });
+			if (!ids.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay checkpoints base para integrar.')); return; }
+			const id = await vscode.window.showQuickPick(ids, { title: vscode.l10n.t('Checkpoint base del worktree') });
 			if (!id) { return; }
 			const checkpoint = await readWorktreeCheckpoint(chosenWorktree.worktree, checkpointDir, id);
 			const confirmation = await vscode.window.showWarningMessage(
@@ -555,7 +556,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 				const result = await integrateWorktreeChanges(chosenWorktree.worktree, checkpoint.head,
 					path.join(metricsDirectory(root), 'integrations'), fence, true);
 				await vscode.window.showTextDocument(await vscode.workspace.openTextDocument({ language: 'json', content: JSON.stringify(result, null, 2) }), { preview: true });
-				vscode.window.showInformationMessage('Integraci\u00f3n aplicada: ' + result.id);
+				vscode.window.showInformationMessage(vscode.l10n.t('Integraci\u00f3n aplicada: {0}', result.id));
 			} finally { await fence.release(); }
 		} catch (error) { showError(error); } finally { controller.refresh(); }
 	}));
@@ -567,8 +568,8 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			assertIdle(root, chosen.folder);
 			const storage = path.join(metricsDirectory(root), 'integrations');
 			const ids = await listRecordIds(storage, 'HARNESS_INTEGRATION_HISTORY_TOO_LARGE');
-			if (!ids.length) { vscode.window.showInformationMessage('No hay integraciones registradas.'); return; }
-			const id = await vscode.window.showQuickPick(ids, { title: 'Integraci\u00f3n a revertir o recuperar' });
+			if (!ids.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay integraciones registradas.')); return; }
+			const id = await vscode.window.showQuickPick(ids, { title: vscode.l10n.t('Integraci\u00f3n a revertir o recuperar') });
 			if (!id) { return; }
 			const confirmation = await vscode.window.showWarningMessage(
 				'Revertir la integraci\u00f3n ' + id + ' en el checkout principal? Una integraci\u00f3n interrumpida se clasifica primero seg\u00fan el estado real de los archivos. Se rechaza si los archivos cambiaron despu\u00e9s.',
@@ -581,7 +582,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 				const result = recovered.status === 'applied'
 					? await rollbackWorktreeIntegration(root, storage, id, fence, true)
 					: recovered;
-				vscode.window.showInformationMessage('Integraci\u00f3n ' + result.id + ': ' + result.status);
+				vscode.window.showInformationMessage(vscode.l10n.t('Integraci\u00f3n {0}: {1}', result.id, result.status));
 			} finally { await fence.release(); }
 		} catch (error) { showError(error); } finally { controller.refresh(); }
 	}));
@@ -591,13 +592,13 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const chosen = await choose(requested); if (!chosen) { return; }
 			const root = await fs.realpath(chosen.folder.uri.fsPath);
 			if (executions.runningWorkflows.has(root) || executions.pendingWorkflows.has(root)) { throw Error('HARNESS_WORKFLOW_ALREADY_RUNNING'); }
-			if (await vscode.window.showWarningMessage('Marcar workflows interrumpidos sin repetir agentes ni modificar archivos?', { modal: true }, 'Reconciliar workflows') !== 'Reconciliar workflows') { return; }
+			if (await vscode.window.showWarningMessage(vscode.l10n.t('Marcar workflows interrumpidos sin repetir agentes ni modificar archivos?'), { modal: true }, 'Reconciliar workflows') !== 'Reconciliar workflows') { return; }
 			if (!authorized(chosen.folder)) { return; }
 			const workflow = new NativeAgentWorkflow(root, path.join(metricsDirectory(root), 'workflows'));
 			const updated = await workflow.reconcile();
 			// Say which interrupted workflows cannot be restarted because a writer may already have changed files.
 			const uncertain = (await workflow.history()).filter(record => record.status === 'interrupted').map(assessWorkflowRecovery).filter(assessment => !assessment.restartAllowed);
-			vscode.window.showInformationMessage('Workflows reconciliados: ' + updated + (uncertain.length ? '. ' + uncertain.length + ' tuvo un escritor iniciado: no se reinicia; revis\u00e1 su worktree antes de integrarlo o descartarlo.' : ''));
+			vscode.window.showInformationMessage(uncertain.length ? vscode.l10n.t('Workflows reconciliados: {0}. {1} tuvo un escritor iniciado: no se reinicia; revis\u00e1 su worktree antes de integrarlo o descartarlo.', String(updated), String(uncertain.length)) : vscode.l10n.t('Workflows reconciliados: {0}', String(updated)));
 		} catch (error) { showError(error); } finally { controller.refresh(); }
 	}));
 
@@ -615,7 +616,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const storage = metricsDirectory(root);
 			const current = await inspectSharedExecutionFence(root, storage);
 			if (!current.held) {
-				vscode.window.showInformationMessage('No hay un fence compartido pendiente.');
+				vscode.window.showInformationMessage(vscode.l10n.t('No hay un fence compartido pendiente.'));
 				return;
 			}
 			const approved = await vscode.window.showWarningMessage(
@@ -643,7 +644,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const folders = vscode.workspace.workspaceFolders || [];
 			const selected = requested ? folders.find((folder: Host) => folder.uri.fsPath === requested) :
 				folders.length === 1 ? folders[0] :
-					(await vscode.window.showQuickPick(folders.map((folder: Host) => ({ label: folder.name, description: folder.uri.fsPath, folder })), { placeHolder: 'Eleg\u00ed el Harness externo a verificar' }))?.folder;
+					(await vscode.window.showQuickPick(folders.map((folder: Host) => ({ label: folder.name, description: folder.uri.fsPath, folder })), { placeHolder: vscode.l10n.t('Eleg\u00ed el Harness externo a verificar') }))?.folder;
 			if (!selected || !authorized(selected)) { return; }
 			const root = await fs.realpath(selected.uri.fsPath);
 			const descriptor = await describeEngine(root);
@@ -698,7 +699,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			assertIdle(root, selected);
 			const catalog = await readProjectGateCatalog(root);
 			if (!catalog?.gates.length) { throw Error('HARNESS_PROJECT_GATE_UNKNOWN'); }
-			const gate = await vscode.window.showQuickPick(catalog.gates.map(item => item.id), { title: 'Gate declarado por el Harness del proyecto' });
+			const gate = await vscode.window.showQuickPick(catalog.gates.map(item => item.id), { title: vscode.l10n.t('Gate declarado por el Harness del proyecto') });
 			if (!gate) { return; }
 			const confirmation = await vscode.window.showWarningMessage(
 				'Delegar el gate ' + gate + ' ejecuta c\u00f3digo del Harness del proyecto bajo tu usuario, mientras el IDE retiene el lock compartido de escritores. El motor debe confirmar el epoch del lock. NO hay aislamiento OS. \u00bfContinuar?',
@@ -820,7 +821,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			if (await fs.realpath(selected.folder.uri.fsPath) !== root) { throw Error('HARNESS_ROOT_CHANGED'); }
 			const file = await writeProjectConfig(root, proposal.config);
 			await context.globalState.update('atsHarness.generated.' + createHash('sha256').update(root).digest('hex'), generatedConfigDigest(proposal.config));
-			vscode.window.showInformationMessage(`Harness configuration created: ${file}`);
+			vscode.window.showInformationMessage(vscode.l10n.t('Configuraci\u00f3n del Harness creada: {0}', file));
 		} catch (error) { showError(error); } finally { controller.refresh(); }
 	}));
 	context.subscriptions.push(vscode.commands.registerCommand('atsHarness.nativeRemoveConfiguration', async (requested?: string) => {
@@ -844,17 +845,17 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const existing = await loadProjectConfig(p.folder.uri.fsPath);
 			const suggested = existing || (await proposeProjectConfig(p.folder.uri.fsPath)).config;
 			const options = [{ label: vscode.l10n.t('Plan completo configurado'), executable: suggested.plan.gates[0].executable, args: suggested.plan.gates[0].args }, { label: 'Comando personalizado', executable: '', args: [] }];
-			const selected = await vscode.window.showQuickPick(options, { title: 'Propuesta de verificaci\u00f3n (nada se ejecuta autom\u00e1ticamente)' });
+			const selected = await vscode.window.showQuickPick(options, { title: vscode.l10n.t('Propuesta de verificaci\u00f3n (nada se ejecuta autom\u00e1ticamente)') });
 			if (!selected) { return; }
-			const executable = selected.executable || await vscode.window.showInputBox({ title: 'Ejecutable autorizado', prompt: 'Nombre del ejecutable, sin shell' });
+			const executable = selected.executable || await vscode.window.showInputBox({ title: vscode.l10n.t('Ejecutable autorizado'), prompt: vscode.l10n.t('Nombre del ejecutable, sin shell') });
 			if (!executable) { return; }
 			let args = selected.args;
 			if (!selected.executable) {
-				const raw = await vscode.window.showInputBox({ title: 'Argumentos JSON', value: '[]', prompt: 'Ejemplo: ["--version"]. No se interpreta shell.' });
+				const raw = await vscode.window.showInputBox({ title: vscode.l10n.t('Argumentos JSON'), value: '[]', prompt: vscode.l10n.t('Ejemplo: ["--version"]. No se interpreta shell.') });
 				if (raw === undefined) { return; }
 				args = JSON.parse(raw); if (!Array.isArray(args) || !args.every(x => typeof x === 'string')) { throw Error('HARNESS_ARGUMENTS'); }
 			}
-			const title = await vscode.window.showInputBox({ title: 'Nombre de la tarea', value: selected.label }); if (!title) { return; }
+			const title = await vscode.window.showInputBox({ title: vscode.l10n.t('Nombre de la tarea'), value: selected.label }); if (!title) { return; }
 			const plan: Plan = selected.executable ? structuredClone(suggested.plan) : { schemaVersion: 1, gates: [{ id: 'verify', executable, args, cwd: '.' }] };
 			// Present exact, immutable plan for explicit approval.
 			const preview = JSON.stringify({ project: p.folder.uri.fsPath, plan }, null, 2);
@@ -862,7 +863,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const accept = await vscode.window.showWarningMessage(vscode.l10n.t('Revis\u00e1 el plan y sus argumentos. \u00bfCrear la tarea sin ejecutarla?'), { modal: true }, 'Crear tarea');
 			if (accept !== 'Crear tarea' || !authorized(p.folder)) { return; }
 			const task = await p.engine.create(title, plan);
-			vscode.window.showInformationMessage(`Tarea nativa registrada: ${task.id}. Us\u00e1 \u00abEjecutar tarea nativa\u00bb cuando quieras autorizarla.`);
+			vscode.window.showInformationMessage(vscode.l10n.t('Tarea nativa registrada: {0}. Us\u00e1 \u00abEjecutar tarea nativa\u00bb cuando quieras autorizarla.', task.id));
 		} catch (e) { showError(e); } finally { controller.refresh(); }
 	}));
 	context.subscriptions.push(vscode.commands.registerCommand('atsHarness.nativeRunTask', async (requested?: string, taskId?: string) => {
@@ -870,15 +871,16 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			if (!ensureTrust()) { vscode.window.showWarningMessage(vscode.l10n.t('Este workspace no es confiable.')); return; }
 			const p = await choose(requested); if (!p) { return; }
 			const tasks = await p.engine.list();
-			const selected = taskId ? tasks.filter(task => task.id === taskId).map(task => ({ task }))[0] : await vscode.window.showQuickPick(tasks.map(task => ({ label: task.title, description: task.id, task })), { title: 'Tareas nativas del proyecto' });
+			const selected = taskId ? tasks.filter(task => task.id === taskId).map(task => ({ task }))[0] : await vscode.window.showQuickPick(tasks.map(task => ({ label: task.title, description: task.id, task })), { title: vscode.l10n.t('Tareas nativas del proyecto') });
 			if (!selected) { return; }
 			const task = await p.engine.get(selected.task.id);
 			const digest = await p.engine.reviewDigest(task.plan);
 			const exact = task.plan.gates.map(g => `${g.executable} ${JSON.stringify(g.args)}  (${g.cwd || '.'})`).join('\n');
 			const checkpoint = await p.engine.resumableGates(task.id);
 			const resumeLabel = checkpoint ? vscode.l10n.t('Reanudar (reutiliza {0} gates verificados)', String(checkpoint.gates.length)) : undefined;
-			const choice = await vscode.window.showWarningMessage(`Autorizar ejecuci\u00f3n local:\n${exact}`, { modal: true }, 'Ejecutar', ...(resumeLabel ? [resumeLabel] : []));
-			if (choice !== 'Ejecutar' && (!resumeLabel || choice !== resumeLabel)) { return; }
+			const execute = vscode.l10n.t('Ejecutar');
+			const choice = await vscode.window.showWarningMessage(vscode.l10n.t('Autorizar ejecuci\u00f3n local:\n{0}', exact), { modal: true }, execute, ...(resumeLabel ? [resumeLabel] : []));
+			if (choice !== execute && (!resumeLabel || choice !== resumeLabel)) { return; }
 			if (!ensureTrust()) { return; }
 			if (executions.running.has(p.folder.uri.toString()) || executions.runningAgents.has(p.folder.uri.fsPath) || executions.runningWorkflows.has(p.folder.uri.fsPath)) { throw Error('HARNESS_ALREADY_RUNNING'); }
 			executions.running.set(p.folder.uri.toString(), { engine: p.engine, taskId: task.id });
@@ -899,8 +901,9 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			const agent = executions.runningAgents.get(p.folder.uri.fsPath);
 			const workflow = executions.runningWorkflows.get(p.folder.uri.fsPath);
 			if (!current && !agent && !workflow) { vscode.window.showInformationMessage(vscode.l10n.t('No hay una tarea nativa activa en este proyecto.')); return; }
-			const answer = await vscode.window.showWarningMessage(`Cancelar la tarea activa ${current?.taskId || (workflow ? 'workflow multiagente' : 'agente IA')}?`, { modal: true }, 'Cancelar tarea');
-			if (answer !== 'Cancelar tarea' || !ensureTrust()) { return; }
+			const cancelTask = vscode.l10n.t('Cancelar tarea');
+			const answer = await vscode.window.showWarningMessage(vscode.l10n.t('\u00bfCancelar la tarea activa {0}?', current?.taskId || (workflow ? vscode.l10n.t('workflow multiagente') : vscode.l10n.t('agente IA'))), { modal: true }, cancelTask);
+			if (answer !== cancelTask || !ensureTrust()) { return; }
 			if (current) { current.engine.cancel(); } else if (agent) { agent.cancel(); } else { workflow?.cancel(); }
 		} catch (e) { showError(e); } finally { controller.refresh(); }
 	}));

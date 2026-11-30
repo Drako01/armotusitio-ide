@@ -113,10 +113,10 @@ export function createGuardedLauncher(deps: GuardedLaunchDeps) {
 			const leaseFailure = await lease?.release().then(evidence => { leaseLost = !!evidence.leaseLost; return undefined; }, (error: unknown) => error);
 			await recordSpend(folder, root, draft.provider, fence, result);
 			try { await recordAgentMetric(metricsDirectory(root), draft.provider, draft.role, result); }
-			catch { void vscode.window.showWarningMessage('No se pudo registrar la m\u00e9trica local del agente.'); }
+			catch { void vscode.window.showWarningMessage(vscode.l10n.t('No se pudo registrar la m\u00e9trica local del agente.')); }
 			if (leaseFailure) { throw leaseFailure; }
 			// The run itself is intact; only the engine's own record of the lease is gone, so the work is kept and the user is told.
-			if (leaseLost) { void vscode.window.showWarningMessage('El lease de escritura del Harness del proyecto venci\u00f3 durante la ejecuci\u00f3n. Los cambios se conservaron; revis\u00e1 que el motor no haya corrido nada mientras tanto.'); }
+			if (leaseLost) { void vscode.window.showWarningMessage(vscode.l10n.t('El lease de escritura del Harness del proyecto venci\u00f3 durante la ejecuci\u00f3n. Los cambios se conservaron; revis\u00e1 que el motor no haya corrido nada mientras tanto.')); }
 			await hooks.afterOutcome?.(result, fence);
 			return result;
 		} finally {

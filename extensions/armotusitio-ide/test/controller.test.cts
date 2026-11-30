@@ -9,7 +9,7 @@ const assert = require('node:assert/strict');
 const { createExtension } = require('../src/extension-host.ts');
 
 function harness(trusted = true, notifications = 'errors') {
-	let controller, executed = 0, confirm = 'Run';
+	let controller, executed = 0, confirm = 'Ejecutar';
 	let enabled = true, selection, rejectNotification = false;
 	let available = true, actions = ['check'], failStart = false;
 	let now = 100000;
@@ -69,7 +69,7 @@ test('task outcomes distinguish success, failure, missing exit code and confirme
 	}
 	const h = harness();
 	await h.controller.execute(undefined, 'check');
-	h.confirm('Terminate');
+	h.confirm('Terminar');
 	await h.controller.terminate();
 	h.controller.finish(h.execution, 1);
 	states.push(h.controller.jobs.get(h.execution).state);
@@ -100,7 +100,7 @@ test('completion notices respect all modes and distinguish errors, unknown exit 
 			const h = harness(true, mode);
 			await h.controller.execute(undefined, 'check');
 			assert.equal(h.notices.length, 0, 'no notice before completion');
-			if (outcome.cancelled) { h.confirm('Terminate'); await h.controller.terminate(); }
+			if (outcome.cancelled) { h.confirm('Terminar'); await h.controller.terminate(); }
 			h.advance(65000);
 			h.controller.finish(h.execution, outcome.code);
 			h.controller.finish(h.execution, outcome.code);
@@ -180,7 +180,7 @@ test('repeat blocks concurrent confirmation, active tasks and bypass through the
 	const pending = h.controller.repeat(id); await tick();
 	await h.controller.repeat(id); await h.controller.execute(undefined, 'check');
 	assert.equal(h.executed(), 1);
-	confirm('Run'); await pending;
+	confirm('Ejecutar'); await pending;
 	await h.controller.repeat(id); assert.equal(h.executed(), 2);
 	assert.equal(h.controller.launching.size, 0);
 });
@@ -194,7 +194,7 @@ test('repeat releases its launch lock after a startup error and rechecks trust a
 	h.controller.finish(h.execution, 0);
 	let confirm;
 	h.confirm(new Promise(resolve => { confirm = resolve; }));
-	const pending = h.controller.repeat(id); await tick(); h.trust(false); confirm('Run'); await pending;
+	const pending = h.controller.repeat(id); await tick(); h.trust(false); confirm('Ejecutar'); await pending;
 	assert.equal(h.executed(), 3); assert.equal(h.controller.launching.size, 0);
 });
 
@@ -204,7 +204,7 @@ test('cancelled chat requests do not launch tasks before or after the confirmati
 	token.isCancellationRequested = false;
 	let confirm;
 	h.confirm(new Promise(resolve => { confirm = resolve; }));
-	const pending = h.controller.execute(undefined, 'check', token); await tick(); token.isCancellationRequested = true; confirm('Run');
+	const pending = h.controller.execute(undefined, 'check', token); await tick(); token.isCancellationRequested = true; confirm('Ejecutar');
 	await pending; assert.equal(h.executed(), 0); assert.equal(h.controller.launching.size, 0);
 });
 
