@@ -6,7 +6,7 @@
 import { validateTemplate, type EnvironmentTemplate } from './native-ephemeral-env.ts';
 import { parseApprovalDraft, type ApprovalAsk } from './native-approval.ts';
 import { handleGitTool } from './native-git-tools.ts';
-import { createResultCache, type ResultCache } from './native-result-cache.ts';
+import { createResultCache, type ResultCache, CACHE_SECRET_BYTES, CACHE_SECRET_STORAGE_KEY } from './native-result-cache.ts';
 import { addUserRule, loadPermissions } from './native-permissions.ts';
 import { registerGoalIntegration } from './native-goal-integration.ts';
 import { registerHarnessCommands } from './native-harness-commands.ts';
@@ -89,7 +89,7 @@ export function registerNativeHarness(context: Host, vscode: VsCode, controller:
 	const choose = async (requested?: string, allowProjectAgent = false): Promise<{ folder: Host; engine: NativeHarness } | undefined> => {
 		const roots = vscode.workspace.workspaceFolders || [];
 		if (!roots.length) { vscode.window.showWarningMessage(vscode.l10n.t('Abr\u00ed una carpeta para utilizar el Harness nativo.')); return; }
-		const folder = requested ? roots.find((f: Host) => f.uri.fsPath === requested) : roots.length === 1 ? roots[0] : (await vscode.window.showQuickPick(roots.map((f: Host) => ({ label: f.name, description: f.uri.fsPath, folder: f })), { placeHolder: 'Eleg\u00ed el proyecto' }))?.folder;
+		const folder = requested ? roots.find((f: Host) => f.uri.fsPath === requested) : roots.length === 1 ? roots[0] : (await vscode.window.showQuickPick(roots.map((f: Host) => ({ label: f.name, description: f.uri.fsPath, folder: f })), { placeHolder: vscode.l10n.t('Eleg\u00ed el proyecto') }))?.folder;
 		if (!folder) { return; }
 		const root = await fs.realpath(folder.uri.fsPath);
 		// Project tools own their task state; IDE agents may complement them read-only.
@@ -320,7 +320,7 @@ export function registerNativeHarness(context: Host, vscode: VsCode, controller:
 		try { await recordProviderSpend(metricsDirectory(root), provider, fence, outcome); }
 		catch (error) {
 			if (budgetEnabled(providerBudget(folder))) { throw error; }
-			void vscode.window.showWarningMessage('No se pudo registrar el consumo local reportado por el proveedor.');
+			void vscode.window.showWarningMessage(vscode.l10n.t('No se pudo registrar el consumo local reportado por el proveedor.'));
 		}
 	};
 
@@ -426,15 +426,26 @@ export function registerNativeHarness(context: Host, vscode: VsCode, controller:
 		const value = JSON.parse(raw) as unknown;
 		return Array.isArray(value) ? value.map(item => validateTemplate(item as EnvironmentTemplate)) : [];
 	};
+	/** The result cache signing key (audit R1): random, created once and kept in the IDE's secret storage, never on disk. */
+	let cacheSecret: Promise<Buffer> | undefined;
+	const cacheSecretOf = (): Promise<Buffer> => cacheSecret ??= (async () => {
+		const stored = await context.secrets.get(CACHE_SECRET_STORAGE_KEY);
+		const existing = stored ? Buffer.from(stored, 'base64') : undefined;
+		if (existing && existing.length >= CACHE_SECRET_BYTES) { return existing; }
+		const created = randomBytes(CACHE_SECRET_BYTES);
+		await context.secrets.store(CACHE_SECRET_STORAGE_KEY, created.toString('base64'));
+		return created;
+	})().catch(() => { cacheSecret = undefined; throw Error('HARNESS_CACHE_SECRET_UNAVAILABLE'); });
 	/** The result cache chosen once per session and project (block I); redetected only when its Redis stops answering. */
 	const caches = new Map<string, Promise<ResultCache>>();
 	const resultCache = (root: string): Promise<ResultCache> => {
 		let cache = caches.get(root);
 		if (!cache) {
 			const settings = vscode.workspace.getConfiguration('atsHarness');
-			cache = createResultCache({ directory: path.join(metricsDirectory(root), 'cache'), projectRoot: root, setting: settings.get('redisUrl', '') || undefined, environment: process.env.HARNESS_REDIS_URL, candidates: settings.get('redisCandidates', undefined) });
+			cache = cacheSecretOf().then(secret => createResultCache({ directory: path.join(metricsDirectory(root), 'cache'), projectRoot: root, secret, setting: settings.get('redisUrl', '') || undefined, environment: process.env.HARNESS_REDIS_URL, candidates: settings.get('redisCandidates', undefined) }));
 			caches.set(root, cache);
-			void cache.then(value => { controller.cacheDescription = value.describe(); controller.refresh(); });
+			// A failure is reported to the caller and retried on the next request instead of being remembered.
+			void cache.then(value => { controller.cacheDescription = value.describe(); controller.refresh(); }, () => { caches.delete(root); });
 		}
 		return cache;
 	};	/** Autonomous goals, deliveries, inline review, decisions and long processes live in their own module. */

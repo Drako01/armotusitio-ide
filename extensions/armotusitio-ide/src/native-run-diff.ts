@@ -42,12 +42,30 @@ export interface WorkingTreeSnapshot {
 	untracked: Set<string>;
 }
 
-async function fingerprint(file: string): Promise<string> {
+/** A file modified this recently may change again within the same timestamp tick, so its hash is never reused. */
+const RACY_WINDOW_MS = 2000;
+const MAX_REMEMBERED_HASHES = 20_000;
+/** Content hashes of captured files, reused while size and both timestamps are unchanged (audit R5). */
+const rememberedHashes = new Map<string, { size: number; mtimeMs: number; ctimeMs: number; hash: string }>();
+
+/**
+ * `reuse` lets a working-tree capture skip rereading an unchanged file; checks that guard user edits (discard) never reuse.
+ * Like git's racy-entry rule, a file touched in the last seconds is always read again.
+ */
+async function fingerprint(file: string, reuse = false): Promise<string> {
 	try {
 		const stat = await fs.lstat(file);
 		if (!stat.isFile()) { return stat.isSymbolicLink() ? 'link:' + await fs.readlink(file) : 'special'; }
 		if (stat.size > MAX_HASHED_BYTES) { return 'large:' + stat.size + ':' + stat.mtimeMs; }
-		return createHash('sha256').update(await fs.readFile(file)).digest('hex');
+		const settled = Date.now() - Math.max(stat.mtimeMs, stat.ctimeMs) > RACY_WINDOW_MS;
+		const known = reuse ? rememberedHashes.get(file) : undefined;
+		if (settled && known && known.size === stat.size && known.mtimeMs === stat.mtimeMs && known.ctimeMs === stat.ctimeMs) { return known.hash; }
+		const hash = createHash('sha256').update(await fs.readFile(file)).digest('hex');
+		if (settled) {
+			if (rememberedHashes.size >= MAX_REMEMBERED_HASHES) { rememberedHashes.clear(); }
+			rememberedHashes.set(file, { size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, hash });
+		}
+		return hash;
 	} catch (error) {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return 'missing'; }
 		throw error;
@@ -71,7 +89,7 @@ export async function captureWorkingTree(root: string): Promise<WorkingTreeSnaps
 	for (const record of records) {
 		const file = record.slice(3);
 		if (!file || file.endsWith('/')) { continue; }
-		snapshot.entries.set(file, await fingerprint(path.join(root, file)));
+		snapshot.entries.set(file, await fingerprint(path.join(root, file), true));
 		if (record.startsWith('??')) { snapshot.untracked.add(file); }
 	}
 	return snapshot;
