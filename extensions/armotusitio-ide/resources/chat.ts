@@ -4,7 +4,9 @@
  *--------------------------------------------------------------------------------------------*/
 /* Conversational Chat Harness. All content is rendered with textContent; the host owns every effect. */
 'use strict';
-const api = acquireVsCodeApi();
+import type { ChatAction, ChatWebviewMessage } from '../src/chat-protocol.ts';
+/** Every message to the extension follows the shared protocol (audit P09): a misspelled action fails to compile. */
+const api: { postMessage(message: ChatWebviewMessage): void; getState(): unknown; setState(state: unknown): void } = acquireVsCodeApi();
 const { parseMarkdown, parseInline, highlightCode } = require('./markdown.ts');
 const { createSuggest } = require('./composer-suggest.ts');
 
@@ -458,7 +460,7 @@ function renderHeader(): void {
 	if (mcp.checkedAt) { fact(L.mcpChecked, new Date(mcp.checkedAt).toLocaleTimeString()); }
 	details.append(facts, el('p', 'muted', L.mcpOptional));
 	const actions = el('div', 'actions');
-	const action = (name: string, label: string, primary = false) => {
+	const action = (name: ChatAction, label: string, primary = false) => {
 		const button = el('button', primary ? '' : 'secondary', label) as HTMLButtonElement; button.type = 'button';
 		button.disabled = mcp.state === 'checking' && name === 'mcpCheck';
 		button.addEventListener('click', () => api.postMessage({ action: name })); actions.append(button);
@@ -591,7 +593,7 @@ function outcomeHint(outcome: any): string | undefined {
 	if (outcome.kind === 'unchanged') { return L.outcomeHint.unchanged; }
 	return outcome.reason ? L.outcomeHint[outcome.reason] : undefined;
 }
-function fileButton(label: string, path: string, action: string, messageId: string): HTMLButtonElement {
+function fileButton(label: string, path: string, action: ChatAction, messageId: string): HTMLButtonElement {
 	const button = el('button', 'link-button', label) as HTMLButtonElement; button.type = 'button'; button.setAttribute('aria-label', label + ': ' + path);
 	button.addEventListener('click', () => api.postMessage({ action, messageId, path }));
 	return button;
@@ -1098,7 +1100,7 @@ function questionCard(item: { id: string; questions: any[] }): HTMLElement {
 	skip.addEventListener('click', () => { skip.disabled = true; api.postMessage({ action: 'questionSkip', id: item.id }); });
 	card.addEventListener('submit', event => {
 		event.preventDefault();
-		const answers = Object.fromEntries(item.questions.map((question, index) => [question.id, read[index]()]));
+		const answers: Record<string, string[]> = Object.fromEntries(item.questions.map((question, index) => [question.id, read[index]()]));
 		if (Object.values(answers).some(values => !values.length)) { return; }
 		send.disabled = true;
 		api.postMessage({ action: 'question', id: item.id, answers });
