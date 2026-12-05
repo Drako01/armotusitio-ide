@@ -1,6 +1,6 @@
 # Claude Code parity matrix (2026-11-13)
 
-Scope: what the ArmoTuSitio IDE Chat Harness offers against Claude Code CLI 2.1.x on the capabilities the
+Scope: what the ArmoTuSitio IDE assistant Lola offers against Claude Code CLI 2.1.x on the capabilities the
 upgrade targeted. Every row names the IDE implementation and how it was verified. Nothing below was verified
 with a paid model call: "fake" means a protocol-faithful fake run as a real process, "browser" a Playwright test
 of the real webview, "unit" a Node test of the module.

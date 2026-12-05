@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-/* Conversational Chat Harness. All content is rendered with textContent; the host owns every effect. */
+/* Lola, the conversational assistant. All content is rendered with textContent; the host owns every effect. */
 'use strict';
 import type { ChatAction, ChatWebviewMessage } from '../src/chat-protocol.ts';
 /** Every message to the extension follows the shared protocol (audit P09): a misspelled action fails to compile. */

@@ -3,7 +3,7 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /**
- * `/mcp` in the Chat Harness: connect any MCP server to the conversation the way Claude Code's `/mcp` does.
+ * `/mcp` in Lola: connect any MCP server to the conversation the way Claude Code's `/mcp` does.
  *   /mcp                                   list the servers (and the Work Management tools when connected)
  *   /mcp add NAME URL|COMMAND [ARGS] [--token] [--env VAR ...]
  *   /mcp remove NAME | /mcp enable NAME | /mcp disable NAME

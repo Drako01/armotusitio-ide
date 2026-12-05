@@ -89,11 +89,11 @@ test('native chat participant dispatches explicit slash commands as escaped text
 });
 
 
-test('free text in the command participant points to Alice and never opens Home', async () => {
+test('free text in the command participant points to Lola and never opens Home', async () => {
 	const h = harness(); h.enable(false);
 	h.controller.openTask = async text => { h.calls.push(['prepare', text]); };
 	h.controller.nativeProjects = async () => [{ name: 'Generic', tasks: [{ title: 'Local verification', status: 'passed' }] }];
-	assert.match(await h.handle('Corregir el formulario'), /Alice/);
+	assert.match(await h.handle('Corregir el formulario'), /Lola/);
 	assert.match(await h.handle('estado'), /Generic: Local verification.*Completada/);
 	assert.match(await h.handle('comandos'), /Generic/);
 	assert.match(await h.handle('proyectos'), /opcional/);
@@ -685,7 +685,7 @@ test('a completed participant turn never streams or cancels a later queued panel
 	} finally { await f.cleanup(); }
 });
 
-test('the Alice title bar button focuses the surface already showing Alice and never opens a second one or a new conversation', async () => {
+test('the Lola title bar button focuses the surface already showing Lola and never opens a second one or a new conversation', async () => {
 	const f = await panelFixture(['Hola']);
 	try {
 		let reveals = 0;

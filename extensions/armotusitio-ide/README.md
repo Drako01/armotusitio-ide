@@ -222,9 +222,9 @@ La preferencia vigente al terminar la tarea determina si se muestra el aviso.
 No se notifican tareas externas ni entradas recuperadas del historial después de reiniciar.
 Desactivar `atsHarness.enabled` también silencia estos avisos.
 
-## Alice, la asistente conversacional
+## Lola, la asistente conversacional
 
-Abrí Alice con su icono de la barra superior, con **ArmoTuSitio: Abrir Alice** desde la paleta, desde la barra de estado o desde Inicio. Si ya está abierta, el icono la enfoca sin abrir otra ni reiniciar la conversación.
+Abrí Lola con su icono de la barra superior, con **ArmoTuSitio: Abrir Lola** desde la paleta, desde la barra de estado o desde Inicio. Si ya está abierta, el icono la enfoca sin abrir otra ni reiniciar la conversación.
 Es una conversación real con la IA elegida sobre el proyecto abierto, y todo el flujo ocurre en el mismo panel.
 
 - **Enviar = conversar.** Cada mensaje inicia un turno de solo lectura del CLI local elegido (`codex exec --sandbox read-only` o `claude --permission-mode plan`). La IA puede leer el repositorio, hacer preguntas y proponer un plan, pero nunca modifica archivos al enviar.
@@ -287,9 +287,9 @@ Comandos:
 - `/permisos` lista los permisos temporales y `/permisos temporales quitar [REGLA]` los revoca.
 - `/bifurcar` continúa en una copia de la sesión del proveedor.
 
-Cambiar de proveedor crea una sesión nueva que recibe el historial como contexto. Si la versión instalada no es compatible, el chat usa el canal estructurado y te avisa. Referencia vigente de Alice (arquitectura, seguridad, aislamiento de comandos y controles de calidad): `docs/CHAT_HARNESS.md`. Historial de r8: `docs/R8_ARCHITECTURE.md` y `docs/R8_TEST_EVIDENCE.md`.
+Cambiar de proveedor crea una sesión nueva que recibe el historial como contexto. Si la versión instalada no es compatible, el chat usa el canal estructurado y te avisa. Referencia vigente de Lola (arquitectura, seguridad, aislamiento de comandos y controles de calidad): `docs/CHAT_HARNESS.md`. Historial de r8: `docs/R8_ARCHITECTURE.md` y `docs/R8_TEST_EVIDENCE.md`.
 
-## Alice: modos, permisos y comandos
+## Lola: modos, permisos y comandos
 
 ### Modo Actuar y modo Preguntar
 
@@ -365,7 +365,7 @@ Escribí `/` en el compositor para ver la lista con autocompletado (flechas, Ent
 - `/auditoria`: qué se aprobó, denegó y ejecutó en la última corrida, leído del registro `commands.jsonl` que escribe el runner.
 - `/deshacer`: descarta los cambios de la última ejecución con la misma confirmación y las mismas garantías que el botón «Descartar cambios» (solo lo que tocó el agente, sin pisar lo que editaste después). Si no se puede, explica por qué: no hubo ejecuciones, hay una tarea en curso, ya se descartó, no dejó cambios medibles o el proyecto no puede escribir.
 - `/costo`: tokens de entrada y salida (y de caché y costo, si vienen) que **el proveedor informó** en el último turno. Si no los informó, o todavía no hubo turnos desde que abriste la ventana, lo dice; el IDE nunca estima tokens a partir del texto.
-- `/ayuda`, y los comandos de siempre: `/estado`, `/comandos`, `/check`, `/verify`, `/test`, `/mcp` y los de Work Management. Los comandos que necesitan la conversación (`/permisos`, `/modo`, `/deshacer`, `/costo`) solo funcionan en Alice, no en el participante `@harness` del chat de VS Code.
+- `/ayuda`, y los comandos de siempre: `/estado`, `/comandos`, `/check`, `/verify`, `/test`, `/mcp` y los de Work Management. Los comandos que necesitan la conversación (`/permisos`, `/modo`, `/deshacer`, `/costo`) solo funcionan en Lola, no en el participante `@harness` del chat de VS Code.
 
 ### Menciones `@archivo`
 
@@ -396,7 +396,7 @@ Usá `/sesion ID` para retomarlas. Se conservan hasta 32 por proyecto; no se bor
 
 También se registra `@harness` en el chat nativo cuando ese chat tiene un proveedor predeterminado disponible.
 La integración no reemplaza al agente predeterminado ni requiere activar APIs propuestas.
-El texto libre de `@harness` usa el mismo motor, conversación, contexto y herramientas que el panel de Alice.
+El texto libre de `@harness` usa el mismo motor, conversación, contexto y herramientas que el panel de Lola.
 Las aprobaciones y preguntas abren el panel compartido; no se conceden permisos por usar otra superficie.
 Los comandos de consulta de Work Management conservan su ruta local sin llamadas a modelos.
 Esta versión de la extensión requiere la base Code - OSS 1.144 del IDE.
@@ -440,12 +440,12 @@ No pegues claves en el chat ni las guardes en `settings.json`, `mcp.json` o arch
 Para desconectar por completo, desactivá `atsHarness.mcp.enabled` en los ajustes del IDE.
 Se requiere un workspace confiable para consultas y ejecución.
 
-Las respuestas se muestran como texto sin interpretar HTML o instrucciones del servidor; en Alice el Markdown se renderiza sin HTML.
+Las respuestas se muestran como texto sin interpretar HTML o instrucciones del servidor; en Lola el Markdown se renderiza sin HTML.
 Cada consulta HTTP tiene límites de tiempo y tamaño.
 **Detener** interrumpe la espera; no revierte una modificación que ya aceptó el servidor.
 Si falla una modificación, consultá el estado actual antes de repetirla.
 El contexto solicitado mediante `@` se valida, limita y redacta antes de enviarse al modelo seleccionado.
-El uso de modelos y la cuota corresponde al perfil seleccionado en Alice, también desde `@harness`.
+El uso de modelos y la cuota corresponde al perfil seleccionado en Lola, también desde `@harness`.
 
 ## Bienvenida y actualización local
 
@@ -498,7 +498,7 @@ herencia real del sandbox en los hijos requiere una corrida con cuota autorizada
 
 ### Checkpoints por herramienta del chat (guardados localmente)
 
-Durante las implementaciones aprobadas de Alice se toman snapshots acotados de
+Durante las implementaciones aprobadas de Lola se toman snapshots acotados de
 herramientas secuenciales de edición y comando. Los registros se guardan en el
 almacenamiento privado del Harness (24 registros como máximo, 12 archivos por
 checkpoint, 128 KiB por archivo); nunca contienen salida del proveedor ni prompts.
@@ -506,7 +506,7 @@ Si el IDE no puede atribuir una modificación con certeza, por ejemplo por
 herramientas simultáneas, **no inventa un checkpoint**. Las modificaciones
 preexistentes, rutas sensibles, enlaces y archivos demasiado grandes quedan fuera.
 
-Usá **ArmoTuSitio: Restaurar checkpoint de herramienta de Alice** para
+Usá **ArmoTuSitio: Restaurar checkpoint de herramienta de Lola** para
 seleccionar un registro y confirmar. Se verifica el lock/fence de escritura, la
 huella exacta de cada archivo y que no existan ediciones posteriores. Ante un
 conflicto, la restauración se cancela sin tocar archivos. Cada registro guarda el

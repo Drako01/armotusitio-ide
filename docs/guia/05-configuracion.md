@@ -1,6 +1,6 @@
 # 5. Configuración
 
-[← Anterior: Alice](04-chat-harness.md) · [Índice](../../README.md#índice) · [Siguiente: Desarrollo →](06-desarrollo.md)
+[← Anterior: Lola](04-chat-harness.md) · [Índice](../../README.md#índice) · [Siguiente: Desarrollo →](06-desarrollo.md)
 
 Abrí los ajustes con `Ctrl+,` y buscá `atsHarness`. Los ajustes de IA y permisos son **preferencias de usuario**: un repositorio no puede cambiarlos por vos.
 
