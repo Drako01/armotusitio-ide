@@ -677,6 +677,11 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			const sent = session.send(body, mode, attachments);
 			if (participantTurn && queued) { participantTurn.queued = session.snapshot().queue?.find((item: { id: string }) => !queuedBefore.has(item.id))?.id; }
 			await sent;
+			// Stop hooks run once the turn this message started has finished; a queued message's turn runs later.
+			if (!queued) {
+				try { await integrations.afterTurn(folder.uri.fsPath, t); }
+				catch (error) { await session.note(t('El hook de fin de turno no termin\u00f3 bien ({0}). El trabajo del turno queda como est\u00e1.', harnessErrorCode(error)), 'error'); }
+			}
 		};
 		try {
 			if (action === 'send' && typeof message.text === 'string') {

@@ -21,7 +21,7 @@ import { absorbMessages, compactionSplit } from './native-chat-memory.ts';
 import { DecisionLog, decisionsPrompt, type Decision } from './native-decisions.ts';
 import { classifyRun } from './native-run-outcome.ts';
 import { classifyGateFailure, failureSignature, REPAIRABLE, type ClassifiedFailure, type EvidenceEntry, type GateFailure } from './native-task-evidence.ts';
-import { routeTask, type TaskRouting } from './native-task-router.ts';
+import { parseRouteDecision, ROUTE_CONTRACT, scopeOverrun, withoutRouteBlock, type TaskRouting } from './native-task-router.ts';
 import { hasRecoveryHint, recoveryHint } from './native-error-catalog.ts';
 import type { ActivityActionId, ActivityItem } from './native-activity-feed.ts';
 import type { RunDiffSummary, RunFileChange } from './native-run-diff.ts';
@@ -37,6 +37,8 @@ import { parseReview, roleInstruction, type Finding } from './native-roles.ts';
 const findingList = (findings: readonly Finding[]): string => findings.slice(0, 20).map(finding => '- ' + (finding.file ? '`' + finding.file + '`: ' : '') + finding.text).join('\n');
 /** Order-independent identity of a set of findings, to detect a review that repeats itself. */
 const findingSignature = (findings: readonly Finding[]): string => findings.map(finding => (finding.file ?? '') + '\u0000' + finding.text.trim().toLowerCase()).sort().join('\u0001');
+/** The reviewer scores the new tests, not the change: 0 means there were none to score. */
+const testScore = (t: Translate, score: number): string => score === 0 ? t('No agreg\u00f3 pruebas nuevas.') : t('Calidad de las pruebas nuevas: {0} de 10.', String(score));
 /** A reviewer failure for the user: a Harness code becomes its recovery hint, provider text stays as reported. */
 const reviewerReason = (t: Translate, reason: string): string => /^HARNESS_[A-Z_]+$/.test(reason) ? recoveryHint(t, reason) : reason;
 
@@ -222,10 +224,9 @@ function writerBlockReason(t: Translate, block: ChatProjectContext['writerBlock'
 	return t('Este proyecto tiene su propio Harness. El IDE no aplica cambios sin coordinaci\u00f3n verificable con ese motor.');
 }
 
-/** The visible assumption behind an Act request that did not go to the direct writer. */
-function routingNotice(t: Translate, routing: TaskRouting): string {
-	if (routing.route === 'compound-goal') { return t('Tu pedido tiene varias partes ({0}): lo ejecuto como objetivo aut\u00f3nomo por etapas, con revisi\u00f3n y verificaci\u00f3n. Abajo va la carta con el alcance y el presupuesto.', routing.reasons.join(', ')); }
-	return t('Lo tom\u00e9 como una consulta: respond\u00ed sin modificar archivos. Si quer\u00e9s el cambio, pedilo con un verbo (\u00abagreg\u00e1\u00bb, \u00abcorreg\u00ed\u00bb).');
+/** The visible assumption behind a request that goes to the goal engine. */
+function goalNotice(t: Translate, routing: TaskRouting): string {
+	return t('Lo encaro como un trabajo grande ({0}): lo hago por etapas, con revisi\u00f3n y verificaci\u00f3n. Abajo va la carta con el alcance y el presupuesto para que la apruebes.', routing.reasons.join(' '));
 }
 
 /** What an interrupted run had reached, so the user knows whether files may have changed and whether gates ran (JUN-011). */
@@ -335,6 +336,8 @@ export class HarnessChatSession {
 	private preflighted = false;
 	/** Route of the latest Act request (memory only). */
 	private routing?: TaskRouting;
+	/** A goal this conversation started is still running: new Act requests wait in the queue for it instead of being refused. */
+	private goalActive = false;
 
 	private readonly store: ChatStore;
 	private readonly runtime: ChatRuntime;
@@ -664,7 +667,7 @@ export class HarnessChatSession {
 				if (saved !== pending.request.rule) { await this.runtime.rememberApproval?.(saved, 'project'); }
 				this.conversation.messages.push(chatMessage('notice', answer === 'global'
 					? this.t('Se guard\u00f3 la regla \u00ab{0}\u00bb para todos tus proyectos (~/.armotusitio/permissions.json). Revocala con /permisos quitar {0}', redactSecrets(saved))
-					: this.t('Se guard\u00f3 la regla \u00ab{0}\u00bb en tu archivo de permisos (~/.armotusitio/permissions.json). Revocala con /permisos quitar {0}', redactSecrets(saved)), { tone: 'info' }));
+					: this.t('Se guard\u00f3 la regla \u00ab{0}\u00bb en tu archivo de permisos (~/.armotusitio/permissions.json). Revocala con /permisos quitar {0}', redactSecrets(saved)), { tone: 'info', routine: true }));
 			} catch {
 				final = 'once';
 				this.conversation.messages.push(chatMessage('notice', this.t('No se pudo guardar la regla \u00ab{0}\u00bb; se permiti\u00f3 solo esta vez.', redactSecrets(pending.request.rule)), { tone: 'error' }));
@@ -742,6 +745,25 @@ export class HarnessChatSession {
 		await this.persist();
 	}
 
+	/**
+	 * `/objetivo`: the user sends a request straight to the goal engine, without the assistant's decision. The charter,
+	 * journal, lease and budget of the engine apply as for any goal. Returns what to tell the user.
+	 */
+	async requestGoal(objective: string): Promise<string> {
+		const body = objective.trim();
+		if (!body || body.length > MAX_USER_MESSAGE_CHARS) { throw Error('HARNESS_CHAT_MESSAGE_INVALID'); }
+		if (this.activity || this.goalActive) { return this.t('Ya hay una tarea u objetivo en curso en esta conversaci\u00f3n. Esper\u00e1 a que termine o mand\u00e1 el pedido en modo Actuar para que espere su turno.'); }
+		if (!this.runtime.startGoal) { return this.t('Los objetivos aut\u00f3nomos no est\u00e1n disponibles en esta ventana.'); }
+		await this.refreshContext();
+		const blocked = this.writerBlockedReason(!!this.context?.writer);
+		if (blocked) { return blocked; }
+		this.conversation.messages.push(chatMessage('user', redactSecrets(body)));
+		const handled = await this.startGoal(body, this.conversation.provider, { route: 'goal', reasons: [this.t('lo pediste con /objetivo')] }, false);
+		await this.persist();
+		if (this.goalActive) { return this.t('Listo: el pedido va al modo por etapas.'); }
+		return handled ? this.t('El objetivo no arranc\u00f3; arriba est\u00e1 el motivo y tu pedido qued\u00f3 en pausa.') : this.t('El motor de objetivos no pudo arrancar. Prob\u00e1 de nuevo o mandalo en modo Actuar.');
+	}
+
 	/** Diagnose in the existing read-only planner; experiments and fixes require the ordinary approved writer. */
 	async diagnose(command: string, failure: string): Promise<void> {
 		if (!command.trim() || !failure.trim() || command.length > 2000 || failure.length > 12000) {
@@ -767,7 +789,7 @@ export class HarnessChatSession {
 		// named in `attachments.context`, so Act runs and other transports open it with their own file tools.
 		const body = typeof input === 'string' ? input.trim() : '';
 		if (!body || body.length > MAX_USER_MESSAGE_CHARS) { throw Error('HARNESS_CHAT_MESSAGE_INVALID'); }
-		if (this.activity) {
+		if (this.activity || (this.goalActive && mode === 'act')) {
 			if (this.queue.length >= MAX_QUEUED_MESSAGES) { throw Error('HARNESS_CHAT_QUEUE_FULL'); }
 			this.queue.push({ id: randomBytes(6).toString('hex'), text: redactSecrets(body), mode, attachments });
 			this.emit();
@@ -795,7 +817,7 @@ export class HarnessChatSession {
 			return [instruction, fittedMemory, delivered, attachments.context].filter(Boolean).join('\n\n');
 		};
 		const withAttachments = (instruction: string, selected = engineering, memory = projectMemory): string => {
-			if (attachments.notice) { this.conversation.messages.push(chatMessage('notice', attachments.notice, { tone: 'info' })); }
+			if (attachments.notice) { this.conversation.messages.push(chatMessage('notice', attachments.notice, { tone: 'info', routine: true })); }
 			return attached(instruction, selected, memory);
 		};
 		this.activity = { kind: 'thinking', provider, startedAt: new Date().toISOString(), observedBytes: 0 };
@@ -814,26 +836,11 @@ export class HarnessChatSession {
 			engineering = omitSkillBlocks(selection?.context ?? '', attachments.context ?? '');
 			this.skillSelection = selection?.trace ?? [];
 			if (controller.signal.aborted) { throw Error('HARNESS_CANCELLED_BEFORE_START'); }
-			// Act runs every instruction (JUN-001): a one-line question is answered read-only, a compound goal goes to the
-			// existing goal engine, and everything else to the fast direct writer. Permissions are enforced on each action.
-			const routing = mode === 'act' ? routeTask(body, 'act') : undefined;
-			this.routing = routing;
-			let routeContext = '';
-			if (routing && !this.writerBlockedReason(this.context.writer)) {
-				if (routing.route === 'compound-goal' && this.runtime.startGoal && await this.startGoal(body, provider, routing)) {
-					return;
-				}
-				if (routing.route !== 'question') {
-					// The instruction is built first: it requires the user message to be the latest one, and the preflight adds a notice.
-					// Up to the user message: a goal engine that could not start may have added its notice after it.
-					const instruction = withAttachments(buildDirectInstruction(this.conversation.messages.slice(0, turnLength), this.context));
-					await this.preflightOnce(provider);
-					this.finish();
-					await this.execute(directPlan(body), provider, instruction);
-					return;
-				}
-				routeContext = '\n\nRouting: the user asked a question. Answer it read-only; do not propose edits unless they ask for them.';
-			}
+			// Act (JUN-001): the assistant reads the request first, read-only, and decides; the Harness then distributes the
+			// decision (answer, direct writer, goal engine). In Ask, or where no writer can run, the turn only converses.
+			const decides = mode === 'act' && !this.writerBlockedReason(this.context.writer);
+			this.routing = undefined;
+			const routeContext = decides ? '\n\n' + ROUTE_CONTRACT : '';
 			const current = latestPlanMessage(this.conversation.messages)?.plan;
 			const userMessageId = this.conversation.messages.at(-1)!.id;
 			const full = buildConversationInstruction(this.conversation.messages, this.context, current, this.conversation.memory);
@@ -863,12 +870,29 @@ export class HarnessChatSession {
 				if (outcome.status !== 'cancelled') { this.suspend([{ text: body, mode, attachments: hasAttachments(attachments) }], 'previous-failed'); }
 				return;
 			}
-			const extracted = extractChatPlan(outcome.output, Math.max(current?.version ?? 0, this.conversation.memory?.lastPlanVersion ?? 0) + 1);
+			const decision = decides ? parseRouteDecision(outcome.output) : undefined;
+			const extracted = extractChatPlan(decides ? withoutRouteBlock(outcome.output) : outcome.output, Math.max(current?.version ?? 0, this.conversation.memory?.lastPlanVersion ?? 0) + 1);
 			// A confirmed, unchanged plan keeps its version so the approval refers to what the user already reviewed.
-			const plan = extracted.plan && current && samePlanContent(extracted.plan, current) ? current : extracted.plan;
-			this.conversation.messages.push(chatMessage('assistant', extracted.text || this.t('Plan actualizado.'), { provider, plan }));
+			// An Act decision turn never leaves a plan to approve: the decision itself says what runs.
+			const proposed = extracted.plan && current && samePlanContent(extracted.plan, current) ? current : extracted.plan;
+			const plan = decides ? undefined : proposed;
+			this.conversation.messages.push(chatMessage('assistant', extracted.text || (decides ? this.t('Entendido.') : this.t('Plan actualizado.')), { provider, plan }));
 			if (outcome.scopeUnscanned?.length) { this.conversation.messages.push(chatMessage('notice', unscannedNotice(this.t, outcome.scopeUnscanned), { tone: 'info', provider })); }
-			if (routeContext) { this.conversation.messages.push(chatMessage('notice', routingNotice(this.t, routing!), { tone: 'info', provider })); }
+			if (!decides) { return; }
+			if (!decision) {
+				// Without a valid decision nothing runs: the answer stays as text and the user decides.
+				this.conversation.messages.push(chatMessage('notice', this.t('La IA no dej\u00f3 una decisi\u00f3n v\u00e1lida sobre c\u00f3mo seguir, as\u00ed que no ejecut\u00e9 nada. Si quer\u00e9s el cambio, ped\u00edselo de nuevo o us\u00e1 /objetivo.'), { tone: 'info', provider }));
+				return;
+			}
+			this.routing = decision;
+			if (decision.route === 'answer') { return; }
+			if (decision.route === 'goal' && this.runtime.startGoal && await this.startGoal(body, provider, decision)) { return; }
+			// The writer gets the user's request, not the assistant's prose; the announced scope is what the run is held to.
+			const scope = decision.files?.length ? '\n\nAnnounced scope (the IDE holds the run for review when it changes other files or sensitive ones): ' + decision.files.join(', ') : '';
+			const writerInstruction = attached(buildDirectInstruction(this.conversation.messages.slice(0, turnLength), this.context) + scope, engineering);
+			await this.preflightOnce(provider);
+			this.finish();
+			await this.execute(directPlan(body, decision.files), provider, writerInstruction);
 		} catch (error) {
 			this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
 		} finally {
@@ -883,25 +907,34 @@ export class HarnessChatSession {
 	 * verifier, Definition of Done). The engine asks for the charter once; its journal, lease and budget stay authoritative.
 	 * Returns false when the engine itself failed: the request then runs on the direct writer instead of stopping.
 	 */
-	private async startGoal(body: string, provider: NativeProvider, routing: TaskRouting): Promise<boolean> {
-		this.conversation.messages.push(chatMessage('notice', routingNotice(this.t, routing), { tone: 'info', provider }));
+	private async startGoal(body: string, provider: NativeProvider, routing: TaskRouting, fallback = true): Promise<boolean> {
+		this.conversation.messages.push(chatMessage('notice', goalNotice(this.t, routing), { tone: 'info', provider }));
 		await this.persist();
 		let result: Awaited<ReturnType<NonNullable<ChatRuntime['startGoal']>>>;
-		// The goal runs in the background; how it ended comes back to this conversation.
+		// The goal runs in the background; how it ended comes back to this conversation, and Act requests that waited for it
+		// start then, in order (they were written knowing a goal was running).
 		const onEnd = (summary: string): void => {
+			this.goalActive = false;
 			this.conversation.messages.push(chatMessage('notice', summary, { tone: 'info', provider }));
 			this.emit();
-			void this.persist().catch(() => undefined);
+			void this.persist().catch(() => undefined).then(() => {
+				if (this.activity || !this.queue.length) { return; }
+				this.turnOk = true;
+				return this.drainQueue();
+			}).catch(error => { this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: 'error', provider })); this.emit(); });
 		};
+		this.goalActive = true;
 		try { result = await this.runtime.startGoal!(body, onEnd); }
 		catch (error) { result = { started: false, reason: 'error', code: harnessErrorCode(error) }; }
+		if (!result.started) { this.goalActive = false; }
 		if (result.started) {
 			this.turnOk = true;
 			this.conversation.messages.push(chatMessage('notice', this.t('Objetivo iniciado. Lo sigo por etapas (an\u00e1lisis, dise\u00f1o, implementaci\u00f3n, revisi\u00f3n y verificaci\u00f3n); abajo pod\u00e9s pausarlo o detenerlo, y la entrega llega con su evidencia.') + (result.charter ? '\n\n' + result.charter : ''), { tone: 'info', provider }));
 			return true;
 		}
 		if (!result.reason || result.reason === 'error') {
-			this.conversation.messages.push(chatMessage('notice', this.t('El motor de objetivos no pudo arrancar{0}. Sigo con el ejecutor directo, con las mismas verificaciones.', result.code ? ' (' + result.code + ')' : ''), { tone: 'info', provider }));
+			const code = result.code ? ' (' + result.code + ')' : '';
+			this.conversation.messages.push(chatMessage('notice', fallback ? this.t('El motor de objetivos no pudo arrancar{0}. Sigo con el ejecutor directo, con las mismas verificaciones.', code) : this.t('El motor de objetivos no pudo arrancar{0}.', code), { tone: fallback ? 'info' : 'error', provider }));
 			await this.persist();
 			return false;
 		}
@@ -1132,6 +1165,7 @@ export class HarnessChatSession {
 				}
 			};
 			await runAndRepair({ instruction, resumeSession: options.resumeSession, continued: options.continued });
+			if (this.holdOverrun(plan, changes.keys(), provider)) { return; }
 			// Independent review (the goal team's reviewer): blocking findings are corrected and verified again, bounded.
 			// "Codex + Claude" always reviews, with Claude only; a repeated set of findings stops instead of looping.
 			const collaborative = !!this.conversation.collaboration;
@@ -1159,6 +1193,7 @@ export class HarnessChatSession {
 				if (this.activity) { this.activity.steps = []; this.activity.partial = undefined; }
 				await this.persist();
 				await runAndRepair({ instruction: buildReviewFixInstruction(plan, blocking, next.attempt, next.max, [...changes.keys()]), continued: true, repair: next });
+				if (this.holdOverrun(plan, changes.keys(), provider)) { break; }
 			}
 		} catch (error) {
 			this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
@@ -1167,6 +1202,24 @@ export class HarnessChatSession {
 			await this.persist();
 			await this.drainQueue(controller.signal.aborted);
 		}
+	}
+
+	/**
+	 * A direct edit is held to what the assistant announced: when it changed other files or sensitive ones, the run is not
+	 * reported as finished and queued requests wait. The user keeps the changes or discards them with the run's own control.
+	 */
+	private holdOverrun(plan: ChatPlan, changed: Iterable<string>, provider: NativeProvider): boolean {
+		if (plan.version !== DIRECT_PLAN_VERSION || !this.turnOk) { return false; }
+		const { outside, delicate } = scopeOverrun(plan.files, [...changed]);
+		if (!outside.length && !delicate.length) { return false; }
+		this.turnOk = false;
+		const list = (files: string[]): string => files.slice(0, 10).map(file => '`' + file + '`').join(', ') + (files.length > 10 ? ' (+' + (files.length - 10) + ')' : '');
+		const lines = [
+			...(delicate.length ? [this.t('Archivos delicados (claves, configuraci\u00f3n, base de datos o CI): {0}', list(delicate))] : []),
+			...(outside.length ? [this.t('Fuera de lo que anunci\u00f3: {0}', list(outside))] : [])
+		];
+		this.conversation.messages.push(chatMessage('notice', this.t('Fren\u00e9 antes de dar esto por terminado: el cambio toc\u00f3 m\u00e1s de lo que la IA anunci\u00f3. Revisalo y decid\u00ed si te lo qued\u00e1s o lo descart\u00e1s con \u00abDescartar cambios\u00bb.') + '\n\n' + lines.map(line => '- ' + line).join('\n'), { tone: 'error', provider }));
+		return true;
 	}
 
 	/**
@@ -1203,7 +1256,7 @@ export class HarnessChatSession {
 		const blocking = review.findings.filter(finding => finding.severity === 'blocking');
 		const suggestions = review.findings.length - blocking.length;
 		if (!blocking.length) {
-			this.conversation.messages.push(chatMessage('notice', this.t('Revisi\u00f3n independiente de {0}: aprobada, puntaje {1} de 10.', result.provider, String(review.score)) + (suggestions ? ' ' + this.t('Sugerencias (no bloquean):') + '\n\n' + findingList(review.findings) : ''), { tone: 'info', provider: result.provider }));
+			this.conversation.messages.push(chatMessage('notice', this.t('Revisi\u00f3n independiente de {0}: aprobada.', result.provider) + ' ' + testScore(this.t, review.score) + (suggestions ? ' ' + this.t('Sugerencias (no bloquean):') + '\n\n' + findingList(review.findings) : ''), { tone: 'info', provider: result.provider, routine: true }));
 		}
 		return blocking;
 	}
@@ -1234,7 +1287,7 @@ export class HarnessChatSession {
 		const blocking = review.findings.filter(finding => finding.severity === 'blocking');
 		this.recordTurn({ role: 'reviewer', provider: reviewer, ...(result!.sessionId ? { sessionId: result!.sessionId } : {}), status: blocking.length ? 'changes-requested' : 'approved', result: blocking.length + ' blocking, ' + (review.findings.length - blocking.length) + ' suggestions, score ' + review.score });
 		if (!blocking.length) {
-			this.conversation.messages.push(chatMessage('notice', this.t('Revisi\u00f3n de Claude Code: aprobada, puntaje {0} de 10.', String(review.score)) + (review.findings.length ? ' ' + this.t('Sugerencias (no bloquean):') + '\n\n' + findingList(review.findings) : ''), { tone: 'info', provider: reviewer }));
+			this.conversation.messages.push(chatMessage('notice', this.t('Revisi\u00f3n de Claude Code: aprobada.') + ' ' + testScore(this.t, review.score) + (review.findings.length ? ' ' + this.t('Sugerencias (no bloquean):') + '\n\n' + findingList(review.findings) : ''), { tone: 'info', provider: reviewer, routine: true }));
 		}
 		return blocking;
 	}

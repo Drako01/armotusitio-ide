@@ -15,6 +15,7 @@ import { JobTable, MAX_RUNNING_JOBS, type JobSnapshot } from './native-jobs.ts';
 import { runCommand, DEFAULT_COMMAND_TIMEOUT_SEC, MAX_COMMAND_TIMEOUT_SEC, type CommandResult } from './native-command-runner.ts';
 import { callToolChannel } from './native-tool-server.ts';
 import { EDITOR_TOOLS } from './native-editor-tools.ts';
+import { BROWSER_TOOLS } from './native-browser-tools.ts';
 import { secretVariants } from './native-dev-secrets.ts';
 import { APPROVAL_TIMEOUT_MS, channelApprover, requestApproval, type ApprovalAsk } from './native-approval.ts';
 import { GIT_TOOLS, endsGitDelivery, handleGitTool } from './native-git-tools.ts';
@@ -65,6 +66,8 @@ export interface RunnerConfig {
 	mcpServers?: string[];
 	/** IDE read-only role fallback, only in an explicitly approved writer's run. */
 	delegation?: boolean;
+	/** The agent's browser (open, read, click, type, screenshot) through the channel; every new site is approved by the user. */
+	browser?: boolean;
 	/**
 	 * A long-lived native session (r8): refusals and the command budget last one turn, not the whole process. The extension
 	 * names the current turn through the channel (`epoch`); an unreadable epoch never matches, so nothing is forgotten early.
@@ -438,7 +441,7 @@ async function main(): Promise<void> {
 		if (request.id === undefined) { return; }
 		const reply = (result: unknown): void => send({ jsonrpc: '2.0', id: request.id, result });
 		if (request.method === 'initialize') { return reply({ protocolVersion: request.params?.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'ats-runner', version: '1.0.0' } }); }
-		if (request.method === 'tools/list') { return reply({ tools: [TOOL, ...(config.terminal ? [TERMINAL_TOOL] : []), ...(config.jobs ? JOB_TOOLS : []), ...(config.git ? GIT_TOOLS : []), ...(config.files ? [...FILE_TOOLS, REPAIR_TOOL, REPAIR_STATUS_TOOL] : []), ...(config.approve ? [APPROVE_TOOL] : []), ...(config.channel ? EDITOR_TOOLS : []), ...(config.channel ? config.mcpTools ?? [] : []), ...(config.channel && config.delegation ? [DELEGATE_TOOL] : [])] }); }
+		if (request.method === 'tools/list') { return reply({ tools: [TOOL, ...(config.terminal ? [TERMINAL_TOOL] : []), ...(config.jobs ? JOB_TOOLS : []), ...(config.git ? GIT_TOOLS : []), ...(config.files ? [...FILE_TOOLS, REPAIR_TOOL, REPAIR_STATUS_TOOL] : []), ...(config.approve ? [APPROVE_TOOL] : []), ...(config.channel ? EDITOR_TOOLS : []), ...(config.channel ? config.mcpTools ?? [] : []), ...(config.channel && config.delegation ? [DELEGATE_TOOL] : []), ...(config.channel && config.browser ? BROWSER_TOOLS : [])] }); }
 		if (request.method === 'ping') { return reply({}); }
 		if (request.method === 'tools/call' && config.channel && config.delegation && request.params?.name === DELEGATE_TOOL.name) {
 			if (!await permissionsUntouched(config)) { return reply({ isError: true, content: [{ type: 'text', text: 'POLICY_DENIED: project-permissions-changed' }] }); }
@@ -517,6 +520,12 @@ async function main(): Promise<void> {
 			const decision: PromptDecision = await isRefused(key) ? { behavior: 'deny', message: ALREADY_REFUSED.text } : await handleApprove(config, prompt);
 			if (decision.behavior === 'deny') { await remember(key, { isError: true, text: decision.message }); }
 			return reply({ content: [{ type: 'text', text: JSON.stringify(decision) }] });
+		}
+		if (request.method === 'tools/call' && config.channel && config.browser && BROWSER_TOOLS.some(tool => tool.name === request.params?.name)) {
+			calls++;
+			// Pages load slowly and the user may be answering a site approval: the channel waits as long as an approval does.
+			const text = await callToolChannel(config.channel.address, config.channel.token, 'browser', { name: request.params!.name, input: request.params!.arguments ?? {} }, 11 * 60 * 1000).then(value => String(value), (error: Error) => /^HARNESS_[A-Z_]+/.test(error.message) ? error.message.slice(0, 200) : 'HARNESS_BROWSER_FAILED');
+			return reply({ isError: /^(HARNESS_|POLICY_DENIED|DENIED)/.test(text), content: [{ type: 'text', text }] });
 		}
 		const editor = EDITOR_TOOLS.find(tool => tool.name === request.params?.name);
 		if (request.method === 'tools/call' && editor && config.channel) {

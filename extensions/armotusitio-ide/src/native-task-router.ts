@@ -3,67 +3,71 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /**
- * Task intent router of the chat (JUN-001). Stable rules over the request text only: no model call is spent to classify,
- * the router never grants a permission and never widens what the user asked. It only decides which existing path runs it.
+ * Route of an Act request. The assistant reads the request with the whole conversation and decides how it is handled;
+ * the Harness, which has no model, only distributes that decision to its existing paths and enforces their limits. A
+ * decision never grants a permission: the composer mode, the permission broker and the scope check below still apply.
  */
+import { harnessBlock } from './native-roles.ts';
+import { isSensitiveGitPath } from './native-git-tools.ts';
 
-export type TaskRoute = 'question' | 'simple-edit' | 'compound-goal';
+export type TaskRoute = 'answer' | 'edit' | 'goal';
 export interface TaskRouting {
 	route: TaskRoute;
-	/** Rule names that decided the route, shown to the user as the visible assumption. */
+	/** What the assistant understood, shown to the user as the visible assumption. */
 	reasons: string[];
+	/** Files or folders an edit announced it will change; the run is held when it changes others. */
+	files?: string[];
 }
 
-/** A one-line question gets a read-only answer even in Act; imperatives such as "analiza" or "explica" are work, not questions. */
-const QUESTION_START = /^(?:\u00bf|qu[e\u00e9]\b|c[o\u00f3]mo\b|por\s*qu[e\u00e9]\b|cu[a\u00e1]l(?:es)?\b|cu[a\u00e1]ndo\b|d[o\u00f3]nde\b|qui[e\u00e9]n\b|what\b|why\b|how\b|which\b|where\b|when\b|who\b|is\s+there\b|does\b|do\s+we\b)/i;
-const WRITE_VERB = /(?:cre[a\u00e1]|agreg|a\u00f1ad|implement|hac|arm[a\u00e1]|constru|correg|arregl|cambi|modific|renombr|refactoriz|elimin|quit|sac[a\u00e1]|actualiz|instal|configur|migr|escrib|gener|mov[e\u00e9]|dej[a\u00e1]|pon[e\u00e9]|add\b|create\b|build\b|implement\b|fix\b|change\b|rename\b|refactor\b|remove\b|delete\b|update\b|install\b|configure\b|write\b|generate\b|make\b|move\b|set\s+up\b)/i;
-/** "Can you ..." asks for work, also when it opens a later sentence or follows a pasted link ("https://... Necesito que ..."). */
-const REQUEST_START = /(?:^|[.!?]\s+|\S+:\/\/\S+\s+)(?:\u00bf\s*)?(?:pod[e\u00e9]s|podr[i\u00ed]as|puedes|quiero\s+que|necesito\s+que|could\s+you|can\s+you|would\s+you|please)\b/i;
-/** An imperative first word ("agrega" with an accent, "fix") is work even when the line ends with a question mark. */
-const IMPERATIVE_START = new RegExp('^(?:por\\s+favor\\s+|please\\s+)?' + WRITE_VERB.source, 'i');
+/** Appended to the read-only turn of an Act request: the assistant decides, it does not implement in this turn. */
+export const ROUTE_CONTRACT = [
+	'Act mode: you decide how this request is handled; the IDE then runs the work with its own agents and enforces permissions. Do not modify files in this turn and do not include a harness-plan block.',
+	'Read only what you need to decide. If the message is a question or needs no change, answer it fully. If it needs a focused change, say in one or two sentences what you understood and will change, without implementing it. If it is a large deliverable with several parts (an application or system, several layers, a list of deliverables), say so in one or two sentences.',
+	'End with exactly one block. "route" is "answer", "edit" or "goal"; "files" lists the paths or folders an edit will change:',
+	'```harness-route\n{"route":"edit","summary":"what the user wants, in one sentence","files":["src/example.ts"]}\n```'
+].join('\n');
 
-/** Signals of a multi-stage deliverable: an app or system from scratch, several layers, or a list of deliverables. */
-const COMPOUND: ReadonlyArray<[string, RegExp]> = [
-	['new-application', /\b(aplicaci[o\u00f3]n|app|sistema|plataforma|sitio|web\s*app|application|system|platform|website|mvp|saas)\b.{0,80}\b(complet\w*|nuev\w*|desde\s+cero|from\s+scratch|para\s+gestionar|to\s+manage)|\b(desde\s+cero|from\s+scratch)\b/i],
-	['crud', /\bcrud\b/i],
-	['auth', /\b(login|autenticaci[o\u00f3]n|authentication|registro\s+de\s+usuarios|sign[- ]?up|roles?\s+y\s+permisos|rbac)\b/i],
-	['database', /\b(base\s+de\s+datos|database|postgres\w*|mysql|mongo\w*|sqlite|migraciones|migrations|esquema\s+de\s+datos)\b/i],
-	['dashboard', /\b(dashboard|panel\s+de\s+(?:control|administraci[o\u00f3]n)|admin\s+panel|backoffice)\b/i],
-	['full-stack', /\b(backend|api|servidor|server)\b.{0,80}\b(frontend|front|ui|interfaz|next(?:\.js)?|react|vue|angular)\b|\b(frontend|front|ui|interfaz|next(?:\.js)?|react|vue|angular)\b.{0,80}\b(backend|api|servidor|server|go|golang)\b/i],
-	['tests-and-delivery', /\b(con\s+(?:sus\s+)?(?:tests?|pruebas)|with\s+tests|todo\s+funcionando|end[- ]to[- ]end|e2e)\b/i],
-	['multi-step', /(?:^|\n)\s*(?:\d+[.)]|[-*])\s+\S.*(?:\n\s*(?:\d+[.)]|[-*])\s+\S.*){2,}/]
-];
+const ROUTES: ReadonlySet<string> = new Set(['answer', 'edit', 'goal']);
+const ROUTE_BLOCK = /```harness-route[ \t]*\r?\n[\s\S]*?\r?\n```/g;
+
+/** The assistant's decision, or undefined when its answer carries no valid `harness-route` block. */
+export function parseRouteDecision(answer: string): TaskRouting | undefined {
+	const value = harnessBlock(answer, 'route');
+	if (!value || !ROUTES.has(value.route as string) || typeof value.summary !== 'string' || !value.summary.trim()) { return undefined; }
+	const files = Array.isArray(value.files) ? value.files.filter((file): file is string => typeof file === 'string' && !!file.trim() && file.length <= 500).slice(0, 100).map(normalize) : [];
+	return { route: value.route as TaskRoute, reasons: [value.summary.trim().slice(0, 500)], ...(files.length ? { files } : {}) };
+}
+
+/** The answer as the user reads it: the decision block is for the Harness. */
+export function withoutRouteBlock(answer: string): string {
+	return answer.replace(ROUTE_BLOCK, '').trim();
+}
+
+const normalize = (file: string): string => file.trim().replace(/\\/g, '/').replace(/^\.\//, '');
+
+/** Database migrations, schemas, CI workflows and environment files: a direct edit that did not announce them is held. */
+const DELICATE = /(?:^|\/)(?:\.github\/workflows\/|migrations?\/|prisma\/schema\.prisma$|schema\.sql$|\.env(?:\.[^/]*)?$)/i;
+
+/** True when `file` is one of the announced files or inside an announced folder (a trailing `*` is a folder too). */
+function announced(file: string, scope: readonly string[]): boolean {
+	return scope.some(entry => {
+		const base = entry.replace(/\*.*$/, '').replace(/\/+$/, '');
+		return !!base && (file === base || file.startsWith(base + '/'));
+	});
+}
 
 /**
- * A pasted failure report (a CI job, a test run, a stack trace) asks to fix what failed: its bullets and words such as
- * "database" or "tests" describe the failure, not deliverables, so it runs on the direct writer.
+ * What a direct edit changed beyond what the assistant announced: files outside the announced scope (only when it
+ * announced one) and delicate files it did not announce. Secrets are always reported, announced or not.
  */
-const FAILURE_REPORT = /\b(?:job\s+\d+|ci|pipeline|workflow|checks?|tests?|suite|build|lint|prettier|tsc|migrati\w*)\b[^\n]{0,80}\b(?:failed|failing|fall[o\u00f3]|fallaron|fallan?)\b|\b(?:failed|fall[o\u00f3]|fallaron)\s+(?:because|porque)\b|^\s*(?:traceback\b|panic:|error:|FAIL\b)/im;
-/** A report still names a new deliverable when it asks for an application or a CRUD from scratch. */
-const NEW_DELIVERABLE: ReadonlySet<string> = new Set(['new-application', 'crud']);
-
-/** A request this short and with one target is a single focused edit. */
-const SHORT_REQUEST_CHARS = 160;
-/** Compound signals needed before the multi-stage engine is worth its planning, review and budget. */
-const COMPOUND_THRESHOLD = 2;
-/** Two layers of a stack or an explicit list of three deliverables are compound on their own. */
-const STRONG: ReadonlySet<string> = new Set(['full-stack', 'multi-step']);
-
-const matched = (rules: ReadonlyArray<[string, RegExp]>, text: string): string[] => rules.filter(([, pattern]) => pattern.test(text)).map(([name]) => name);
-
-/**
- * Route one chat request. `mode` is the composer mode: in Ask nothing is ever routed to a writer.
- * In Act every instruction runs: the route only picks the path. Risky operations are not gated here by words; the
- * permission broker and the command policy refuse or ask when the action itself is attempted.
- */
-export function routeTask(text: string, mode: 'ask' | 'act'): TaskRouting {
-	const body = text.trim();
-	if (mode === 'ask') { return { route: 'question', reasons: ['ask-mode'] }; }
-	const asksForWork = REQUEST_START.test(body) || IMPERATIVE_START.test(body);
-	if (!asksForWork && !body.includes('\n') && (QUESTION_START.test(body) || /\?\s*$/.test(body))) { return { route: 'question', reasons: ['question'] }; }
-	const compound = matched(COMPOUND, body);
-	if (FAILURE_REPORT.test(body) && !compound.some(name => NEW_DELIVERABLE.has(name))) { return { route: 'simple-edit', reasons: ['failure-report'] }; }
-	// One signal is not enough on a normal line: "agrega login al header" stays a simple edit.
-	if (compound.length >= COMPOUND_THRESHOLD || compound.some(name => STRONG.has(name)) || (compound.length >= 1 && body.length > SHORT_REQUEST_CHARS * 3)) { return { route: 'compound-goal', reasons: compound }; }
-	return { route: 'simple-edit', reasons: [body.length <= SHORT_REQUEST_CHARS ? 'short-request' : 'single-target'] };
+export function scopeOverrun(scope: readonly string[], changed: readonly string[]): { outside: string[]; delicate: string[] } {
+	const outside: string[] = [];
+	const delicate: string[] = [];
+	for (const raw of changed) {
+		const file = normalize(raw);
+		const isAnnounced = announced(file, scope);
+		if (isSensitiveGitPath(file) || (DELICATE.test(file) && !isAnnounced)) { delicate.push(file); }
+		else if (scope.length && !isAnnounced) { outside.push(file); }
+	}
+	return { outside, delicate };
 }

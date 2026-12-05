@@ -786,6 +786,14 @@ function gateList(gates: any[]): HTMLElement {
 	return list;
 }
 function messageNode(message: any): HTMLElement {
+	// A routine notice (a saved rule, an approved review, attachments) is one line that expands, so answers stay easy to find.
+	if (message.role === 'notice' && message.routine === true && typeof message.text === 'string') {
+		const routine = el('details', 'message notice routine') as HTMLDetailsElement;
+		routine.dataset.id = message.id;
+		const firstLine = message.text.split('\n', 1)[0];
+		routine.append(el('summary', undefined, firstLine.length > 140 ? firstLine.slice(0, 140) + '…' : firstLine), markdown(message.text));
+		return routine;
+	}
 	const node = el('article', 'message ' + message.role + (message.tone ? ' ' + message.tone : ''));
 	node.dataset.id = message.id;
 	const meta = el('div', 'meta');

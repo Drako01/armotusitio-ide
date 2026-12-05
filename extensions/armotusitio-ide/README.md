@@ -295,7 +295,8 @@ Cambiar de proveedor crea una sesión nueva que recibe el historial como context
 
 El selector de la cabecera (o `/modo`) elige cómo responde el chat. La preferencia es personal (`atsHarness.chatMode`, ajustes de usuario).
 
-- **Actuar** (predeterminado): la IA cambia el código directamente, sin tarjeta de plan, por el mismo camino protegido de siempre (lock de escritura, diff de la corrida, verificaciones del proyecto y política de comandos). Si el proyecto no puede escribir en ese momento, el chat cae a conversar y lo dice.
+- **Actuar** (predeterminado): tu mensaje llega primero a la IA, que lo lee en modo de solo lectura y decide el camino: responder, hacer un cambio puntual (con la lista de archivos que va a tocar) o encarar un trabajo grande como objetivo por etapas, con carta que aprobás. El Harness reparte el trabajo por el mismo camino protegido de siempre (lock de escritura, diff de la corrida, verificaciones del proyecto y política de comandos) y frena un cambio que toca archivos que no anunció o archivos delicados. Sin una decisión válida no se ejecuta nada. Si el proyecto no puede escribir en ese momento, el chat cae a conversar y lo dice.
+- **Navegador del agente**: en Actuar, el agente abre páginas https (o tu localhost) en Edge o Chrome con un perfil vacío que se borra al cerrar; lee, hace clic, escribe (nunca en campos de contraseña) y saca capturas. Cada sitio nuevo pide tu permiso (web).
 - **Preguntar**: solo conversa y propone planes versionados que aprobás con un clic antes de ejecutar.
 
 ### Permisos
@@ -358,6 +359,8 @@ Escribí `/` en el compositor para ver la lista con autocompletado (flechas, Ent
 
 - `/permisos [usuario|proyecto|quitar REGLA]`: preset y reglas efectivas, tus reglas guardadas, avisos de archivos inválidos y si cada archivo existe; con `usuario` o `proyecto` abre (o crea) el JSON; con `quitar REGLA` revoca una regla de tu archivo de usuario.
 - `/modo [actuar|preguntar]`: muestra o cambia el modo.
+- `/objetivo PEDIDO`: manda el pedido directo al modo por etapas, sin que la IA decida el camino; primero aprobás la carta.
+- `/integraciones [ver|habilitar|deshabilitar ID]`: hooks de comando simple de `UserPromptSubmit`, `SessionStart` y `Stop` del `.claude` del proyecto, con confirmación en cada ejecución; el resto es de inspección.
 - `/doctor`: revisa la máquina y el proyecto (Node.js, versión del gestor de paquetes contra el `packageManager` del proyecto, terminal MSYS2, git, sesión de `gh`, Docker, disco) y dice cómo arreglar cada problema. El primer turno de Actuar de cada sesión corre los chequeos rápidos y, si encuentra un problema, lo avisa con su arreglo antes de empezar. «Revisar mi entorno» ofrece el arreglo de cada ítem con un clic (elegir Node.js, copiar `corepack enable` o `gh auth login`, cambiar la terminal predeterminada).
 - `/auditoria`: qué se aprobó, denegó y ejecutó en la última corrida, leído del registro `commands.jsonl` que escribe el runner.
 - `/deshacer`: descarta los cambios de la última ejecución con la misma confirmación y las mismas garantías que el botón «Descartar cambios» (solo lo que tocó el agente, sin pisar lo que editaste después). Si no se puede, explica por qué: no hubo ejecuciones, hay una tarea en curso, ya se descartó, no dejó cambios medibles o el proyecto no puede escribir.

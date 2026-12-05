@@ -32,7 +32,7 @@ of the real webview, "unit" a Node test of the module.
 | Discover hooks, agents, skills, commands, plugins | settings and `.claude-plugin` | `/integraciones` lists `.claude/settings*.json` hooks, `.claude/{agents,commands,skills}` and plugin manifests with a SHA-256 digest; nothing is loaded | DONE (unit) |
 | Inspect a configuration | editor | `/integraciones ver ID`: redacted, size-bounded content labelled untrusted | DONE (unit) |
 | Enable or disable each integration | settings | `/integraciones habilitar` and `deshabilitar ID`: in memory, per project and digest; reset on restart | DONE (unit) |
-| Run compatible hooks | all events, stdin JSON | Only `UserPromptSubmit` command hooks without options or stdin; confirmation on every run; IDE command policy; a failure cancels the send | PARTIAL (other events need their own mediation) |
+| Run compatible hooks | all events, stdin JSON | `UserPromptSubmit`, `SessionStart` (first prompt of the session) and `Stop` (after each turn) command hooks without options or stdin; confirmation on every run; IDE command policy; a failed prompt or session hook cancels the send, a failed `Stop` hook is reported | PARTIAL (tool events need their own mediation) |
 | Effective permissions and risks shown | settings | The enable prompt states project, file, command, digest and that the hook never receives the message | DONE |
 | Avoid MCP duplication | merge | MCP servers from Claude settings are never registered; `--setting-sources ''` and `--strict-mcp-config` stay in place | DONE (existing guard test) |
 
@@ -74,7 +74,8 @@ of the real webview, "unit" a Node test of the module.
 
 | Capability | Claude Code | ArmoTuSitio IDE | Status |
 |---|---|---|---|
-| Agent-driven browsing, remote sessions, device continuity | Chrome extension, remote control | Not implemented: requires a separate service and authority (ADR in `CHAT_HARNESS_COMPETITIVE_PARITY_2026.md`) | BLOCKED |
+| Agent-driven browsing | Chrome extension | Writer runs get rowser_* tools: the installed Edge or Chrome with a fresh empty profile (deleted on close), each site approved through the web permission, off-site navigation left before reading, password fields refused, page text marked untrusted | IMPLEMENTED_VERIFIED (scripted backend + opt-in real-browser smoke) |
+| Remote sessions, device continuity | remote control | Not implemented: requires a separate service and authority (ADR in `CHAT_HARNESS_COMPETITIVE_PARITY_2026.md`) | BLOCKED |
 
 ## Known risks
 

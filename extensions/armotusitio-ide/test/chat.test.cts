@@ -171,6 +171,11 @@ async function panelFixture(replies, providerStatus = { claude: 'authenticated',
 			root: folder.uri.fsPath,
 			async context() { return { root: this.root, writer: true, skills: [], guides: [], verification: { revision: 'c'.repeat(64), gates: [{ id: 'unit', command: 'npm test' }] } }; },
 			async converse(provider, instruction, hooks, signal) {
+				// An Act decision turn decides "edit" unless the script holds its own decision next; it is not a recorded call.
+				if (instruction.includes('```harness-route') && !(typeof replies[0] === 'string' && replies[0].includes('```harness-route'))) {
+					hooks.started(() => undefined);
+					return answer('Entendido.\n\n```harness-route\n{"route":"edit","summary":"Pedido","files":[]}\n```');
+				}
 				calls.push(['converse', provider]); instructions.push(instruction); hooks.started(() => undefined); hooks.progress(8192); hooks.progress(16384);
 				if (options.converse) { return options.converse(provider, instruction, hooks, signal); }
 				const reply = replies.shift();

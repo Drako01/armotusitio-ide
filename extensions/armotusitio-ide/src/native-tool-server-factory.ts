@@ -35,6 +35,9 @@ import { recordAgentMetric } from './native-agent-metrics.ts';
 import { withHarnessProvider } from './native-provider-environment.ts';
 import { reserveProviderInvocation, assertProviderBudget } from './native-provider-quota.ts';
 import { collectHarnessStorage } from './native-storage-gc.ts';
+import { runBrowserTool, type BrowserToolContext } from './native-browser-tools.ts';
+import { AgentBrowsers } from './native-browser-cdp.ts';
+import { saveUploads } from './native-chat-uploads.ts';
 
 /** What the tool server takes from the composition root. */
 export type ToolServerDeps = Pick<HarnessServices, 'vscode' | 'context' | 'controller' | 'settings' | 'executions' | 'devSecrets' | 'editorBackend' | 'mcpServers' | 'assertProviderCapacity' | 'authorized' | 'ensureTrust' | 'execSurfacesFile' | 'finishedInTerminal' | 'metricsDirectory' | 'nativeTransport' | 'permissionsPreset' | 'policyConfigOf' | 'projectKeyOf' | 'providerBudget' | 'providerCallsPer24h' | 'recordSpend' | 'selectNode'>;
@@ -50,6 +53,9 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 	const activeRuns = new Set<string>();
 	/** Projects whose storage was already collected in this window (audit R2). */
 	const collected = new Set<string>();
+	/** The agent's browser of this window: started on first use, closed with the window; its profile is always a fresh one. */
+	const browsers = new AgentBrowsers(() => context.globalStorageUri.fsPath);
+	context.subscriptions?.push({ dispose: () => { void browsers.dispose(); } });
 	return async (root: string, maxTurns: number, provider: NativeProvider, inScope: (file: string) => boolean = () => true, extraEnv: Record<string, string> = {}, approve?: ApprovalAsk,
 		session?: { role: SessionRole; question: NonNullable<NativeTurnHooks['question']>; epoch(): number; profileEnvironment?: NodeJS.ProcessEnv; step?(step: ChatStep): void }, onStep?: (step: ChatStep) => void): Promise<{ launch: ToolServerLaunch; policy: string[]; ecosystems: string[]; dispose(): Promise<void> }> => {
 		let nodeAvailable = false;
@@ -112,12 +118,32 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 			await fs.appendFile(path.join(directory, 'logs', 'commands.jsonl'), JSON.stringify({ at: new Date().toISOString(), tool: 'secrets', command, args, cwd, granted, names: Object.keys(secrets) }) + '\n');
 			return secrets;
 		};
+		/** Sites the user allowed for this run's browser; a denied site is asked again on the next attempt. */
+		const allowedHosts = new Set<string>();
+		const browserContext: BrowserToolContext = {
+			backend: () => browsers.backend(),
+			running: () => browsers.running(),
+			saveScreenshot: async png => (await saveUploads(root, [{ name: 'browser.png', mime: 'image/png', data: png.toString('base64') }]))[0].path,
+			allowHost: async (host, url) => {
+				if (allowedHosts.has(host)) { return true; }
+				const permissions = await loadPermissions(root, undefined, undefined, { preset: permissionsPreset() });
+				const verdict = permissions.decide({ kind: 'web', host });
+				if (verdict.decision === 'deny') { return false; }
+				if (verdict.decision !== 'allow') {
+					const draft = parseApprovalDraft({ kind: 'web', host, title: vscode.l10n.t('Abrir un sitio en el navegador del agente'), detail: ['host: ' + host, 'url: ' + url.slice(0, 300)] }, root);
+					if (!draft || !approve || await approve(draft) === 'deny') { return false; }
+				}
+				allowedHosts.add(host);
+				return true;
+			}
+		};
 		const channel = await openToolChannel(directory, async (method, params) => {
 			const input = (params ?? {}) as { name?: string; input?: Record<string, unknown>; command?: string; args?: string[]; cwd?: string };
 			if (method === 'editor' && typeof input.name === 'string') { return runEditorTool({ root, backend: editorBackend, inScope }, input.name, input.input ?? {}); }
 			if (method === 'work-mcp' && typeof input.name === 'string') { return mcp.call(input.name, input.input ?? {}); }
 			if (method === 'user-mcp' && userMcp && typeof input.name === 'string') { return userMcp.call(input.name, input.input ?? {}); }
 			if (method === 'delegate-readonly' && delegation) { return delegation.call(params); }
+			if (method === 'browser' && config.browser && typeof input.name === 'string') { return runBrowserTool(browserContext, input.name, input.input ?? {}); }
 			// Only a run that can ask the user (the chat) has an approver; any other run is denied.
 			if (method === 'approval') {
 				const draft = parseApprovalDraft(params, root);
@@ -141,7 +167,7 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 			schemaVersion: 1, root, policy, env, logDirectory: path.join(directory, 'logs'), maxTurns, commandSandbox: settings.commandSandbox(), ...(native ? { approve: true } : {}), ...(session ? { turnEpochs: true } : {}),
 			channel: { address: channel.address, token: channel.token }, mcpTools, ...(approve ? { terminal: true, jobs: true } : {}),
 			...(approve ? {
-				git: writerTools, files: writerTools, permissions: { preset: permissionsPreset() },
+				git: writerTools, files: writerTools, browser: writerTools, permissions: { preset: permissionsPreset() },
 				projectPermissionsBaseline: await projectPermissionsDigest(root), repoBaseline: await repoFingerprint(root),
 				protectedBranches: settings.protectedBranches(),
 				execSurfacesFile: execSurfacesFile(root)

@@ -42,9 +42,17 @@ async function entries(root: string, relative: string): Promise<string[]> {
 	return result.sort();
 }
 
+/**
+ * Hook events the IDE can honor exactly as Claude Code defines them: before a message is sent, when a chat session starts and
+ * when a turn finishes. Tool events (PreToolUse, PostToolUse) stay inspection-only: the IDE does not stop at every provider tool.
+ */
+export const HOOK_EVENTS: ReadonlySet<string> = new Set(['UserPromptSubmit', 'SessionStart', 'Stop']);
+/** Matchers each event accepts; anything else (tool names, compaction, resume) is a different moment the IDE does not run. */
+const HOOK_MATCHERS: Readonly<Record<string, readonly string[]>> = { UserPromptSubmit: [''], SessionStart: ['', 'startup'], Stop: [''] };
+
 /** This deliberately excludes shell quoting, expansions, operators, stdin and non-command hook semantics. */
 function compatibleCommand(event: string, group: Record<string, unknown>, hook: Record<string, unknown>): string[] | undefined {
-	if (event !== 'UserPromptSubmit' || Object.keys(group).some(key => !['hooks', 'matcher'].includes(key)) || (group.matcher !== undefined && group.matcher !== '') ||
+	if (!HOOK_EVENTS.has(event) || Object.keys(group).some(key => !['hooks', 'matcher'].includes(key)) || (group.matcher !== undefined && !HOOK_MATCHERS[event].includes(group.matcher as string)) ||
 		hook.type !== 'command' || Object.keys(hook).some(key => !['type', 'command'].includes(key)) || typeof hook.command !== 'string' ||
 		hook.command.length > 512 || !/^[a-zA-Z0-9_./:@=+ -]+$/.test(hook.command)) { return undefined; }
 	const words = hook.command.trim().split(/ +/);
@@ -116,6 +124,8 @@ export interface ClaudeIntegrationDeps {
 export class ClaudeIntegrationBridge {
 	private readonly enabled = new Map<string, Map<string, string>>();
 	private readonly running = new Set<string>();
+	/** Projects whose chat session already ran its SessionStart hooks in this IDE process. */
+	private readonly started = new Set<string>();
 	private readonly deps: ClaudeIntegrationDeps;
 	constructor(deps: ClaudeIntegrationDeps) { this.deps = deps; }
 	private active(root: string): Map<string, string> {
@@ -139,16 +149,30 @@ export class ClaudeIntegrationBridge {
 			const content = await readSkillFile(root, path.join(root, item.source), item.digest);
 			return `${item.source}\nSHA-256: ${item.digest}\n` + t('Contenido no confiable; nunca concede permisos. Puede contener comandos externos.') + '\n' + redactSecrets(content.toString('utf8')).slice(0, 8000);
 		}
-		if (!item.command) { return t('No compatible: solo hooks UserPromptSubmit de comando simple, sin stdin, variables ni opciones adicionales. Los dem\u00e1s componentes son de inspecci\u00f3n.'); }
-		const summary = t('\u00bfHabilitar este hook en este proyecto hasta cerrar el IDE? Se pedir\u00e1 permiso en cada env\u00edo. Puede modificar archivos seg\u00fan la pol\u00edtica del IDE; no recibir\u00e1 el texto del mensaje.') + `\n${root}\n${item.source}\n${item.command.join(' ')}\nSHA-256: ${item.digest}`;
+		if (!item.command) { return t('No compatible: solo hooks de comando simple de UserPromptSubmit, SessionStart o Stop, sin stdin, variables ni opciones adicionales. PreToolUse, PostToolUse y los dem\u00e1s componentes son de inspecci\u00f3n.'); }
+		const summary = t('\u00bfHabilitar este hook en este proyecto hasta cerrar el IDE? Se pedir\u00e1 permiso en cada ejecuci\u00f3n. Puede modificar archivos seg\u00fan la pol\u00edtica del IDE; no recibir\u00e1 el texto del mensaje.') + `\n${root}\n${item.source}\n${item.event}: ${item.command.join(' ')}\nSHA-256: ${item.digest}`;
 		if (!await this.deps.confirm(summary)) { return t('La integraci\u00f3n sigue deshabilitada.'); }
 		await readSkillFile(root, path.join(root, item.source), item.digest);
 		if (!this.deps.valid(root)) { throw Error('HARNESS_CLAUDE_INTEGRATION_CONTEXT_CHANGED'); }
 		this.active(root).set(id, item.digest);
-		return t('Hook habilitado para UserPromptSubmit. Cada ejecuci\u00f3n requiere confirmaci\u00f3n y conserva los permisos del IDE.');
+		return t('Hook habilitado para {0}. Cada ejecuci\u00f3n requiere confirmaci\u00f3n y conserva los permisos del IDE.', item.event ?? '');
 	}
-	/** Fails closed before sending the prompt. Hook output never becomes provider context or authority. */
+	/**
+	 * Fails closed before sending the prompt: the first prompt of the session runs SessionStart hooks, every prompt runs
+	 * UserPromptSubmit hooks. Hook output never becomes provider context or authority.
+	 */
 	async beforePrompt(root: string, t: Translate): Promise<void> {
+		if (!this.started.has(root)) {
+			await this.runEvent(root, 'SessionStart', t('\u00bfEjecutar el hook de inicio de sesi\u00f3n? Cancelar detiene el env\u00edo.'));
+			this.started.add(root);
+		}
+		await this.runEvent(root, 'UserPromptSubmit', t('\u00bfEjecutar el hook antes de enviar el mensaje? Cancelar detiene el env\u00edo.'));
+	}
+	/** After a turn finished: Stop hooks run with the same confirmation; their failure is reported, the finished work stays. */
+	async afterTurn(root: string, t: Translate): Promise<void> {
+		await this.runEvent(root, 'Stop', t('\u00bfEjecutar el hook de fin de turno? Cancelar solo lo omite.'), true);
+	}
+	private async runEvent(root: string, event: string, question: string, optional = false): Promise<void> {
 		const active = this.enabled.get(root);
 		if (!active?.size) { return; }
 		if (this.running.has(root)) { throw Error('HARNESS_CLAUDE_HOOK_BUSY'); }
@@ -158,7 +182,11 @@ export class ClaudeIntegrationBridge {
 			for (const [id, digest] of active) {
 				const item = items.find(candidate => candidate.id === id);
 				if (!item?.command || item.digest !== digest) { active.delete(id); throw Error('HARNESS_CLAUDE_HOOK_CHANGED'); }
-				if (!await this.deps.confirm(t('\u00bfEjecutar el hook antes de enviar el mensaje? Cancelar detiene el env\u00edo.') + `\n${item.source}\n${item.command.join(' ')}\nSHA-256: ${digest}`)) { throw Error('HARNESS_CLAUDE_HOOK_DECLINED'); }
+				if (item.event !== event) { continue; }
+				if (!await this.deps.confirm(question + `\n${item.source}\n${item.command.join(' ')}\nSHA-256: ${digest}`)) {
+					if (optional) { continue; }
+					throw Error('HARNESS_CLAUDE_HOOK_DECLINED');
+				}
 				await readSkillFile(root, path.join(root, item.source), digest);
 				if (!this.deps.valid(root) || active.get(id) !== digest) { throw Error('HARNESS_CLAUDE_INTEGRATION_CONTEXT_CHANGED'); }
 				const output = await this.deps.run(root, item.command[0], item.command.slice(1));

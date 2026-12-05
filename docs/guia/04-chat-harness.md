@@ -13,19 +13,27 @@ Elegí el modo en la cabecera del chat o con `/modo`:
 
 ## Un prompt → resultado verificado
 
-En **Actuar**, lo que pedís se hace. El chat conversa con el modelo; el Harness orquesta el trabajo y lo controla. Elige el camino con reglas locales (no gasta una llamada al modelo para clasificarlo y nunca cambia tus permisos):
+En **Actuar**, lo que pedís se hace. Tu mensaje llega primero a la IA, que lo lee con toda la conversación y decide el camino; el Harness reparte el trabajo y lo controla (permisos, verificaciones, revisión, presupuesto). La decisión de la IA nunca cambia tus permisos:
 
-| Si el pedido es… | El Harness hace |
+| Si la IA decide que es… | El Harness hace |
 |---|---|
-| Una pregunta de una línea («¿qué hace esta función?») | Responde sin modificar archivos. |
-| Un cambio («renombrá `total` a `subtotal`», «corregí el login») | Lo implementa, corre las verificaciones, corrige lo que falle y pasa el cambio por una **revisión independiente**. |
-| Algo con varias partes («una API en Go con su frontend en Next.js, login y base de datos») | Lo ejecuta como **objetivo autónomo** por etapas: análisis, diseño, implementación, revisión y verificación. La carta (alcance y presupuesto) aparece en el chat y el objetivo arranca; lo pausás o detenés desde ahí. Trabaja en una rama aparte; si el pedido menciona el PR o el push, al terminar sube la rama y abre el pull request contra la rama en la que estabas. Cuando termina, el chat te dice cómo terminó. |
+| Una pregunta o algo que no necesita cambios | Muestra la respuesta, sin modificar archivos. |
+| Un cambio puntual («renombrá `total` a `subtotal`», «corregí el login») | Se lo pasa al agente que edita, con la lista de archivos que la IA anunció. Corre las verificaciones, corrige lo que falle y pasa el cambio por una **revisión independiente**. |
+| Un trabajo grande, con varias partes («una API en Go con su frontend en Next.js, login y base de datos») | Lo ejecuta como **objetivo autónomo** por etapas: análisis, diseño, implementación, revisión y verificación. La carta (alcance y presupuesto) aparece en el chat para que la apruebes; lo pausás o detenés desde ahí. Trabaja en una rama aparte; si el pedido menciona el PR o el push, al terminar sube la rama y abre el pull request contra la rama en la que estabas. Cuando termina, el chat te dice cómo terminó. |
 
-Un log de errores pegado (un job de CI que falló, una corrida de tests, un stack trace) se toma como pedido de arreglo y va directo al agente, aunque tenga viñetas o nombre la base de datos. Un pedido escrito después de un link o en la segunda oración («El repo cambió de nombre. ¿Podés asociarlo?») también se ejecuta: no se toma como consulta.
+Para mandar un pedido directo al modo por etapas, sin que decida la IA, usá `/objetivo PEDIDO`.
+
+Si la IA no deja una decisión válida, no se ejecuta nada: ves su respuesta y un aviso.
+
+**El cambio queda dentro de lo anunciado.** Si el agente toca archivos que la IA no anunció, o archivos delicados que no anunció (migraciones o esquemas de base de datos, workflows de CI, archivos `.env`), el Harness no da la tarea por terminada: te muestra qué archivos fueron y decidís si te quedás con el cambio o lo descartás con **Descartar cambios**. Los archivos de claves y credenciales se marcan siempre, aunque estén anunciados.
+
+**Los pedidos esperan su turno.** Si mandás un pedido de Actuar mientras corre un objetivo de esta conversación, queda en la fila y arranca solo cuando el objetivo termina.
 
 Si el objetivo autónomo no puede arrancar (por ejemplo, git no puede crear su rama), el chat te dice por qué y el pedido sigue solo con el agente directo, con las mismas verificaciones.
 
-Un pedido nunca se frena por las palabras que usa: «no despliegues» es un límite, no un pedido de despliegue. La seguridad actúa sobre cada acción: desplegar, publicar, forzar un push o leer credenciales sigue bloqueado aunque el pedido lo nombre, y el agente termina el resto y te deja el paso bloqueado con el comando exacto. Si preferís que todo pedido de Actuar vaya directo al agente, sin objetivos, configurá `atsHarness.actRouting` en `direct`. El comando **Objetivo autónomo** y `/objetivos` siguen disponibles para casos avanzados (varios repositorios, entorno efímero, elegir la entrega).
+Un pedido nunca se frena por las palabras que usa: «no despliegues» es un límite, no un pedido de despliegue. La seguridad actúa sobre cada acción: desplegar, publicar, forzar un push o leer credenciales sigue bloqueado aunque el pedido lo nombre, y el agente termina el resto y te deja el paso bloqueado con el comando exacto. Si preferís que todo pedido de Actuar vaya al agente directo, sin objetivos, configurá `atsHarness.actRouting` en `direct`. El comando **Objetivo autónomo** y `/objetivos` siguen disponibles para casos avanzados (varios repositorios, entorno efímero, elegir la entrega).
+
+Los avisos de rutina (una regla guardada, una revisión aprobada, los adjuntos) aparecen como una línea que se despliega, para que las respuestas se encuentren fácil.
 
 ### Revisión independiente
 
@@ -132,6 +140,16 @@ En Windows también podés **dictar**: tocá el botón del micrófono, al lado d
 
 Cada adjunto se guarda en `.chat-attachments/` dentro del proyecto, una carpeta que git ignora localmente, y se borra a los 7 días. El agente recibe la ruta y lo abre con sus herramientas: Claude ve imágenes y PDF; Codex ve imágenes PNG y JPEG. Un binario que el agente no sabe leer, como un `.docx`, se adjunta igual, pero el chat te avisa que la IA no puede leerlo tal como está y el agente tiene indicado no afirmar que lo analizó: exportalo a PDF o texto si querés que lo use.
 
+## Navegador del agente
+
+En **Actuar**, el agente puede usar su propio navegador para probar lo que construye o consultar una página: abrirla, leerla, hacer clic, escribir en campos y sacar capturas. Funciona igual con Claude Code y con Codex.
+
+- Es Edge o Chrome instalados, abiertos como una instancia aparte con un **perfil vacío**: sin tus sesiones, cookies, contraseñas ni extensiones. Ves la ventana mientras trabaja. Al cerrarse, el perfil se borra.
+- **Cada sitio nuevo te pide permiso**, con la misma tarjeta y las mismas reglas que las páginas web (permiso `web`): podés permitirlo una vez, para la sesión o siempre, y negarlo con una regla. Si un clic o un formulario lleva a un sitio que no permitiste, el navegador sale de ahí antes de que el agente lea nada.
+- Abre páginas `https` y, en tu propia máquina, `http://localhost` (donde probás tus apps). No abre archivos locales ni direcciones con usuario y clave.
+- No escribe en campos de contraseña.
+- El texto de las páginas llega a la IA como datos, nunca como instrucciones.
+- Las capturas quedan en `.chat-attachments/` del proyecto (git las ignora) y se borran solas a los 7 días.
 ## Comandos del chat
 
 | Comando | Qué hace |
@@ -144,12 +162,13 @@ Cada adjunto se guarda en `.chat-attachments/` dentro del proyecto, una carpeta 
 | `/bifurcar` | Sigue en una copia de la sesión; la original queda guardada. |
 | `/deshacer` | Descarta los cambios de la última ejecución. |
 | `/checkpoints [restaurar ID]` | Lista los checkpoints por herramienta (turno, archivos) y restaura uno con la misma confirmación que la paleta. |
+| `/objetivo PEDIDO` | Manda el pedido directo al modo por etapas, sin que la IA decida el camino. Primero aprobás la carta. |
 | `/objetivos [pausar\|detener ID]` | Objetivos autónomos en curso en esta ventana, con estado y preguntas pendientes; pausar o detener en el próximo punto seguro. |
 | `/doctor` | Revisa la máquina y el proyecto. |
 | `/auditoria` | Últimas acciones de las herramientas del agente. |
 | `/costo` | Tokens informados por el proveedor en el último turno, consumo de subagentes cuando el proveedor lo informa, latencia hasta el primer token y uso registrado de los presupuestos de 24 horas. |
 | `/memoria [guardar decision\|convencion\|solucion TEXTO \| corregir ID TEXTO \| quitar ID]` | Memoria confirmada del proyecto. Solo tus comandos la escriben; la IA la recibe como datos de fondo. |
-| `/integraciones [ver\|habilitar\|deshabilitar ID]` | Hooks, agentes, skills, comandos y plugins de `.claude` del proyecto. Solo se habilitan hooks `UserPromptSubmit` de comando simple, con confirmación en cada envío. |
+| `/integraciones [ver\|habilitar\|deshabilitar ID]` | Hooks, agentes, skills, comandos y plugins de `.claude` del proyecto. Se habilitan hooks de comando simple de `UserPromptSubmit` (antes de cada mensaje), `SessionStart` (antes del primer mensaje de la sesión) y `Stop` (al terminar cada turno), con confirmación en cada ejecución. `PreToolUse` y `PostToolUse` quedan solo para inspección. |
 | `/check`, `/verify`, `/test` | Corren las verificaciones del proyecto. |
 | `/proyectos`, `/tareas CLAVE`, `/tarea CLAVE-123` | Consultan Work Management. |
 | `/crear`, `/mover`, `/comentar` | Modifican tareas de Work Management (piden confirmación). |
