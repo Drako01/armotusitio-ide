@@ -145,6 +145,16 @@ test('autonomous goal stops on a rejected step after corrections and on a platea
 	} finally { await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
+test('autonomous goal stops at once, saying why, when the AI provider itself fails', async () => {
+	const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-goal-provider-'));
+	try {
+		const failing = simulated({ metrics: [46, 46], agent: role => role === 'implementer' ? { status: 'failed' } : {} });
+		const report = await new GoalOrchestrator(new FileGoalJournal(directory, 'p'), failing.ports, 'p').run(defaultCharter('cobertura', 'claude', undefined, { allowProduction: false, target: 70, metric: { command: 'go', args: [], cwd: '.', parse: 'go-coverage' } }));
+		const state = await new FileGoalJournal(directory, 'p').load('p');
+		assert.deepEqual({ status: report.status, reason: report.reason, steps: state.steps.length }, { status: 'blocked', reason: 'provider-failed', steps: 1 });
+	} finally { await fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+});
+
 test('replaying a journal with duplicated, reordered or torn records stays consistent', async () => {
 	const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-journal-'));
 	try {

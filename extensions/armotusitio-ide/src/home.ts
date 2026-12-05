@@ -110,7 +110,13 @@ export function registerHome(vscode: VsCode, context: any, controller: any, proj
 <a class="stat" href="#feed-now"><span class="stat-value" id="stat-now">0</span><span class="stat-label">${t('En curso')}</span></a>
 <a class="stat warn" href="#feed-attention"><span class="stat-value" id="stat-attention">0</span><span class="stat-label">${t('Necesitan tu atenci\u00f3n')}</span></a>
 <a class="stat ok" href="#feed-recent"><span class="stat-value" id="stat-recent">0</span><span class="stat-label">${t('Terminadas')}</span></a>
+<a class="stat danger" href="#feed-failed"><span class="stat-value" id="stat-failed">0</span><span class="stat-label">${t('Fallaron o se detuvieron')}</span></a>
 </section>
+<section id="feed-attention" class="feed-section attention" aria-labelledby="feed-attention-title" hidden><h2 id="feed-attention-title"></h2><ul class="feed-list"></ul></section>
+<section id="feed-now" class="feed-section" aria-labelledby="feed-now-title"><h2 id="feed-now-title"></h2><ul class="feed-list" aria-live="polite"></ul></section>
+<input id="feed-filter" class="feed-filter" type="search" hidden>
+<section id="feed-recent" class="feed-section" aria-labelledby="feed-recent-title"><h2 id="feed-recent-title"></h2><ul class="feed-list"></ul></section>
+<section id="feed-failed" class="feed-section failed" aria-labelledby="feed-failed-title"><h2 id="feed-failed-title"></h2><ul class="feed-list"></ul></section>
 <section class="quick" aria-labelledby="quick-title"><h2 id="quick-title" class="section-title">${t('Accesos r\u00e1pidos')}</h2><div class="quick-grid">
 <button type="button" class="quick-card" data-action="prepare"><span class="quick-icon" aria-hidden="true">\u2726</span><strong>${t('Preparar una tarea')}</strong><span>${t('Plan con verificaciones; se ejecuta solo si lo aprob\u00e1s')}</span></button>
 <button type="button" class="quick-card" data-action="changes"><span class="quick-icon" aria-hidden="true">\u21c4</span><strong>${t('Revisar cambios')}</strong><span>${t('Ver qu\u00e9 archivos cambiaron antes de compartir')}</span></button>
@@ -118,9 +124,6 @@ export function registerHome(vscode: VsCode, context: any, controller: any, proj
 <button type="button" class="quick-card" data-action="mcp"><span class="quick-icon" aria-hidden="true">\u2318</span><strong>MCP ArmotuSitio</strong><span>${t('Conectar Work Management')}</span></button>
 <button type="button" class="quick-card" data-action="theme"><span class="quick-icon" aria-hidden="true">\u25d0</span><strong>${t('Cambiar tema')}</strong><span>${t('Claro, oscuro o alto contraste')}</span></button>
 </div></section>
-<section id="feed-attention" class="feed-section attention" aria-labelledby="feed-attention-title" hidden><h2 id="feed-attention-title"></h2><ul class="feed-list"></ul></section>
-<section id="feed-now" class="feed-section" aria-labelledby="feed-now-title"><h2 id="feed-now-title"></h2><ul class="feed-list" aria-live="polite"></ul></section>
-<section id="feed-recent" class="feed-section" aria-labelledby="feed-recent-title"><h2 id="feed-recent-title"></h2><input id="feed-filter" type="search" hidden><ul class="feed-list"></ul></section>
 <nav id="project-strip" class="project-strip" aria-label="${t('Proyectos')}"></nav>
 <details id="more" class="more"><summary>${t('M\u00e1s')}</summary>
 <section aria-labelledby="projects-title"><div class="section-heading"><h2 id="projects-title">${t('Tus proyectos')}</h2><span class="muted">${t('Harness local')}</span></div><div id="projects"></div></section>

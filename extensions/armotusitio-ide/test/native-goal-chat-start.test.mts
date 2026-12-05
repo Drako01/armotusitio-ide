@@ -38,6 +38,24 @@ function host(root: string, mcp: { enabled(): boolean; client: { tools(): Promis
 	return { folder, prompts, deps, dispose: () => context.subscriptions.forEach(item => item.dispose()) };
 }
 
+test('a goal stopped by a failing AI provider says why and frees the project even while its notification is left unanswered', async () => {
+	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-goal-provider-')));
+	const fake = host(root, { enabled: () => false, client: { tools: async () => [], call: async () => undefined } });
+	// The finished goal's notification is never answered, like a toast the user did not see.
+	Object.assign(fake.deps.vscode.window, { showInformationMessage: () => new Promise(() => undefined) });
+	fake.deps.launchAgent = async () => ({ status: 'failed', exitCode: 1, durationMs: 5, output: '', truncated: false });
+	try {
+		const goals = registerGoalIntegration(fake.deps);
+		const summary = new Promise<string>(resolve => { void goals.startFromChat(fake.folder, 'Agregá un endpoint de salud', resolve); });
+		assert.match(await summary, /^El objetivo se detuvo sin terminar: la IA devolvió un error/);
+		await new Promise(resolve => setTimeout(resolve, 50));
+		assert.equal(goals.running(), 0);
+	} finally {
+		fake.dispose();
+		await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	}
+});
+
 test('a chat goal whose text looks like a card key starts, reading the card from the connected client or as plain text without it', async () => {
 	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-goal-chat-')));
 	const asked: string[] = [];

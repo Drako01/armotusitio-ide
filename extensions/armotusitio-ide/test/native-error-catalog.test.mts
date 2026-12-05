@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
-import { hasRecoveryHint, recoveryHint } from '../src/native-error-catalog.ts';
+import { harnessErrorCode, hasRecoveryHint, recoveryHint, setErrorLog } from '../src/native-error-catalog.ts';
 
 test('every HARNESS_* code in the sources has its own recovery hint, never the generic fallback', async () => {
 	const source = path.join(import.meta.dirname, '..', 'src');
@@ -59,4 +59,29 @@ test('document attachment errors have specific recovery guidance', () => {
 	}
 	assert.notEqual(recoveryHint(t, 'HARNESS_DOCUMENT_TIMEOUT'), recoveryHint(t, 'HARNESS_DOCUMENT_WORKER_FAILED'));
 	assert.notEqual(recoveryHint(t, 'HARNESS_ATTACHMENT_FORMAT'), recoveryHint(t, 'HARNESS_ATTACHMENT_LIMIT'));
+});
+
+/** A Node system error, as `fs` throws it: the message carries the private path, `code` says what failed. */
+function systemError(code: string, message: string): NodeJS.ErrnoException {
+	return Object.assign(Error(message), { code, syscall: 'scandir' });
+}
+
+test('system errors get their own code and hint instead of the generic failure', () => {
+	const t = (message: string, ...args: string[]) => message.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]);
+	const codes = ['EPERM', 'EACCES', 'ENOSPC', 'EBUSY', 'ECONNRESET', 'EWHATEVER'].map(errno => harnessErrorCode(systemError(errno, errno + ': F:\\private\\.evidence')));
+	assert.deepEqual(codes, ['HARNESS_SYSTEM_PERMISSION_DENIED', 'HARNESS_SYSTEM_PERMISSION_DENIED', 'HARNESS_SYSTEM_DISK_FULL', 'HARNESS_SYSTEM_FILE_BUSY', 'HARNESS_SYSTEM_NETWORK', 'HARNESS_OPERATION_FAILED']);
+	assert.match(recoveryHint(t, 'HARNESS_SYSTEM_PERMISSION_DENIED'), /permisos/);
+});
+
+test('the real cause of a failure goes to the error log once, redacted, and never into the shown code', () => {
+	const lines: string[] = [];
+	setErrorLog(line => lines.push(line));
+	try {
+		const locked = systemError('EPERM', 'EPERM: operation not permitted, scandir \'F:\\rumbelia\\.evidence\' token=abc123');
+		assert.equal(harnessErrorCode(locked), 'HARNESS_SYSTEM_PERMISSION_DENIED');
+		harnessErrorCode(locked);
+		harnessErrorCode(Error('HARNESS_TIMEOUT'));
+		assert.equal(lines.length, 1);
+		assert.match(lines[0], /^HARNESS_SYSTEM_PERMISSION_DENIED \u2190 Error EPERM \(scandir\): EPERM: operation not permitted, scandir 'F:\\rumbelia\\.evidence' token=\[redacted\]/);
+	} finally { setErrorLog(undefined); }
 });

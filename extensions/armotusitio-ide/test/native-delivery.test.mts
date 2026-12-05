@@ -9,7 +9,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { acceptDelivery, commitMessage, commitStep, createDelivery, deliveryFiles, deliverySlug, discardDelivery, publishDelivery, type DeliveryGitTool } from '../src/native-delivery.ts';
-import { goalSummary } from '../src/native-goal-integration.ts';
+import { goalStopReason, goalSummary } from '../src/native-goal-integration.ts';
 import { inferGoalOptions } from '../src/native-goal-runtime.ts';
 
 test('a delivery works on its own branch without touching the user\'s uncommitted changes; Accept detects collisions', async () => {
@@ -73,7 +73,12 @@ test('the chat hears how a goal ended, and a request that asks for the PR gets t
 		goalSummary(t, { status: 'blocked', reason: 'budget-exhausted' }, undefined, undefined)
 	], [
 		'El objetivo terminó y cumplió la Definición de Terminado.\nRama: harness/x.\nSubí la rama y abrí el pull request: https://github.com/o/r/pull/7',
-		'El objetivo se detuvo sin terminar (budget-exhausted).'
+		'El objetivo se detuvo sin terminar: usó todo el presupuesto de llamadas a la IA que tenía aprobado.'
+	]);
+	assert.deepEqual(['provider-failed', 'step-rejected:gates-failed:unit', 'something-new'].map(reason => goalStopReason(t, reason)), [
+		'la IA devolvió un error y no pudo trabajar. Revisá tu sesión o tu cupo del proveedor, o elegí el otro proveedor, y volvé a pedirlo',
+		'un paso no pasó los controles del IDE ni después de corregirlo (gates-failed:unit)',
+		'something-new'
 	]);
 	assert.deepEqual(['Implementá X y abrí un PR', 'Hacé push de la rama', 'Subí los cambios', 'Mejorá la presión del formulario'].map(text => inferGoalOptions(text, []).publish), [true, true, true, false]);
 });

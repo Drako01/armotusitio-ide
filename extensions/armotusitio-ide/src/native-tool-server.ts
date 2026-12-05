@@ -12,6 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { harnessErrorCode } from './native-error-catalog.ts';
 
 export interface ChannelRequest { token: string; method: string; params: unknown }
 export type ChannelHandler = (method: string, params: unknown) => Promise<unknown>;
@@ -51,7 +52,7 @@ export async function openToolChannel(storage: string, handler: ChannelHandler):
 					socket.write(JSON.stringify({ error: 'HARNESS_UNTRUSTED_OR_CANCELLED' }) + '\n');
 				} else {
 					try { socket.write(JSON.stringify({ result: await handler(request.method, request.params) }) + '\n'); }
-					catch (error) { socket.write(JSON.stringify({ error: /^HARNESS_[A-Z_]+$/.test((error as Error).message) ? (error as Error).message : 'HARNESS_OPERATION_FAILED' }) + '\n'); }
+					catch (error) { socket.write(JSON.stringify({ error: harnessErrorCode(error) }) + '\n'); }
 				}
 				newline = buffer.indexOf('\n');
 			}

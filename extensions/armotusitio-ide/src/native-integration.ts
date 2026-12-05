@@ -42,7 +42,7 @@ import { NativeHarness } from './native-harness.ts';
 import type { ChatRunHooks, TurnTransport } from './native-chat-session.ts';
 import { agentContract, RUN_MINUTES } from './native-agent-contract.ts';
 import { codexSandbox } from './native-codex-sandbox.ts';
-import { harnessErrorCode } from './native-chat.ts';
+import { ERROR_LOG_CHANNEL, harnessErrorCode, recoveryHint, setErrorLog } from './native-error-catalog.ts';
 import { modelOption, effortOption, type NativeProvider, type NativeEffort, type AgentRole, type AgentDraft } from './native-providers.ts';
 import { inspectHarnessAuthority } from './native-authority.ts';
 import type { ProjectSkill } from './native-project-skills.ts';
@@ -66,6 +66,12 @@ const sessions = new Map<string, NativeHarness>();
 export function registerNativeHarness(context: Host, vscode: VsCode, controller: Host): void {
 	/** Typed, validated `atsHarness.*` reads (audit P10); the closures keep their names so call sites stay unchanged. */
 	const settings = new HarnessSettings(vscode);
+	// The real cause of every failure the user only sees as a safe code (see the error dictionary).
+	const errorChannel = vscode.window.createOutputChannel?.(ERROR_LOG_CHANNEL, { log: true });
+	if (errorChannel?.error) {
+		setErrorLog(line => errorChannel.error(line));
+		context.subscriptions.push(errorChannel, { dispose: () => setErrorLog(undefined) });
+	}
 	const configuredNode = () => vscode.workspace.getConfiguration('atsHarness').inspect?.('nodeExecutable')?.globalValue;
 	usePreferredNodeRuntime(configuredNode());
 	if (vscode.workspace.onDidChangeConfiguration) {
@@ -473,7 +479,7 @@ export function registerNativeHarness(context: Host, vscode: VsCode, controller:
 			try { return await runGuardedAgent(folder, draftOf(workRoot, provider, 'implementer', resumeSession ? instruction : instruction + ecosystems, { maxTurns, ...(resumeSession ? { resumeSession } : {}) }), { toolServer: server.launch }); }
 			finally { await server.dispose(); }
 		}
-	}); const showError = (e: unknown): void => { const code = harnessErrorCode(e); void vscode.window.showErrorMessage(vscode.l10n.t('Harness nativo: {0}. Revis\u00e1 el diagn\u00f3stico y la configuraci\u00f3n.', code)); };
+	}); const showError = (e: unknown): void => { const code = harnessErrorCode(e); void vscode.window.showErrorMessage(vscode.l10n.t('Harness nativo: {0}. {1}', code, recoveryHint(vscode.l10n.t, code))); };
 	const toolCheckpointStorage = (root: string): string => path.join(metricsDirectory(root), 'chat-tool-checkpoints');
 	/** The chat's runtime per folder, built once every dependency exists (audit P06). */
 	controller.nativeChatRuntime = createChatRuntimeFactory({ vscode, context, controller, settings, executions, devSecrets, nativeChat, goalIntegration, transportWarned, prepareToolServer, runGuardedAgent, assertIdle, authorized, commandExtras, coordinatedWriters, detectProjectCommandsEnabled, doctorFor, draftOf, engineFor, implementerMaxTurns, metricsDirectory, nativeTurn, policyConfigOf, projectReferences, promptBudgetBytes, providerAvailability, requiredWriterIsolation, servicePreflight, surfaceGuardOf, toolCheckpointStorage });

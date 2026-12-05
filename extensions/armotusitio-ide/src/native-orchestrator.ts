@@ -153,12 +153,14 @@ export class GoalOrchestrator {
 			let result = await this.step(title, task?.tests ? 'test-engineer' : 'implementer', instruction);
 			while (!result.accepted && corrections < MAX_CORRECTIONS && this.budgetLeft()) {
 				if (result.outcome.kind === 'blocked' || result.rejection.includes('service-unavailable')) { return this.end('blocked', result.outcome.reason ?? 'service-unavailable'); }
+				// The AI provider itself failed: a correction would fail the same way, so stop and say so.
+				if (result.outcome.kind === 'failed' && result.outcome.reason === 'provider') { return this.end('blocked', 'provider-failed'); }
 				// The user's edit is never overwritten: the goal stops in conflict and both changes stay.
 				if (result.rejection.some(reason => reason.startsWith('user-edit-conflict'))) { return this.end('paused', 'conflict:' + result.rejection.filter(reason => reason.startsWith('user-edit-conflict')).join(',')); }
 				corrections++;
 				result = await this.step('Correcci\u00f3n de ' + title, 'implementer', instruction + '\n\nThe previous attempt was rejected by the IDE for: ' + result.rejection.join('; ') + '. Fix exactly that, keeping the scope.');
 			}
-			if (!result.accepted) { return this.end('blocked', 'step-rejected:' + result.rejection.join(';')); }
+			if (!result.accepted) { return this.end('blocked', 'step-rejected:' + (result.rejection.join(';') || result.outcome.kind + (result.outcome.reason ? '-' + result.outcome.reason : ''))); }
 			return this.interruption(refs);
 		};
 		if (waves) {

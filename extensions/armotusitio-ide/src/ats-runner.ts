@@ -10,6 +10,7 @@
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
 import * as readline from 'node:readline';
+import { harnessErrorCode } from './native-error-catalog.ts';
 import { createCommandPolicy, denialText, type CommandPolicyConfig, needsNetwork } from './native-command-policy.ts';
 import { JobTable, MAX_RUNNING_JOBS, type JobSnapshot } from './native-jobs.ts';
 import { runCommand, DEFAULT_COMMAND_TIMEOUT_SEC, MAX_COMMAND_TIMEOUT_SEC, type CommandResult } from './native-command-runner.ts';
@@ -226,7 +227,7 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 	// A command still runs when its secrets cannot be read, but the agent and the audit learn why it may fail (audit P14).
 	let secretsFailure: string | undefined;
 	const secrets = config.channel && via !== 'terminal' ? await callToolChannel(config.channel.address, config.channel.token, 'secrets', { command: value.command, args, cwd: decision.cwd })
-		.catch((error: Error) => { secretsFailure = /^HARNESS_[A-Z_]+$/.test(error.message) ? error.message : 'HARNESS_OPERATION_FAILED'; return {}; }) as Record<string, string> : {};
+		.catch((error: Error) => { secretsFailure = harnessErrorCode(error); return {}; }) as Record<string, string> : {};
 	if (secretsFailure) { await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, secrets: secretsFailure }) + '\n').catch(() => undefined); }
 	const secretsNote = secretsFailure ? '\n[ats-runner] Development secrets for this command could not be read (' + secretsFailure + '); it ran without them.' : '';
 	if (!await permissionsUntouched(config)) { return { isError: true, text: 'POLICY_DENIED: project-permissions-changed' }; }

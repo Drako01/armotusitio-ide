@@ -580,7 +580,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 	const report = (folder: any, error: any) => {
 		const entry = folder && sessions.get(folder.uri.toString());
 		if (entry?.loaded) { void entry.session.note(describeFailure(t, error), 'error').catch(() => undefined); }
-		else { void vscode.window.showErrorMessage(t('Lola: {0}', harnessErrorCode(error))); }
+		else { void vscode.window.showErrorMessage(t('Lola: {0}', describeFailure(t, error))); }
 	};
 	const receive = async (message: ChatWebviewMessage, source?: any, participantTurn?: ParticipantTurn) => {
 		const folder = selectedFolder();

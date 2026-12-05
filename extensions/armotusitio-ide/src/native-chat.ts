@@ -448,10 +448,8 @@ export function samePlanContent(left: ChatPlan, right: ChatPlan): boolean {
 	return chatPlanDigest({ ...left, version: 0 }) === chatPlanDigest({ ...right, version: 0 });
 }
 
-/** Stable error code safe to show: only `HARNESS_*` codes pass through; anything else may carry private detail. */
-export function harnessErrorCode(error: unknown): string {
-	return error instanceof Error && /^HARNESS_[A-Z_]+$/.test(error.message) ? error.message : 'HARNESS_OPERATION_FAILED';
-}
+/** Stable error code safe to show; the error dictionary owns it. */
+export { harnessErrorCode } from './native-error-catalog.ts';
 
 /** What a project engine said when it refused (already redacted and bounded by the entry runner); empty for any other error. */
 export function harnessErrorDetail(error: unknown): string {

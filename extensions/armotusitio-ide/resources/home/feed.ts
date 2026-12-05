@@ -5,6 +5,8 @@
 /* Inicio's control center: summary tiles, attention, now and recent, rendered from the shared activity feed. */
 
 const ACTIVE = ['queued', 'running', 'paused'];
+/** Finished states that ended well; every other finished state (failed, partial, blocked, cancelled, interrupted) is listed apart. */
+const DONE = ['completed', 'unchanged'];
 /** Filters appear only when there is enough to filter. */
 const FILTER_THRESHOLD = 8;
 const RECENT_LIMIT = 20;
@@ -70,21 +72,25 @@ function feedUi(ide: HostData) {
 		const attention = items.filter((item: HostData) => item.needs);
 		const now = items.filter((item: HostData) => !item.needs && ACTIVE.includes(item.state));
 		const finished = items.filter((item: HostData) => !item.needs && !ACTIVE.includes(item.state));
+		// What ended well and what did not are separate lists, so a failure is never buried among successes.
+		const done = finished.filter((item: HostData) => DONE.includes(item.state));
+		const failed = finished.filter((item: HostData) => !DONE.includes(item.state));
 		filter.hidden = finished.length <= FILTER_THRESHOLD;
-		const recent = finished.filter((item: HostData) => !query || (item.title + ' ' + item.project).toLowerCase().includes(query)).slice(0, RECENT_LIMIT);
+		const matching = (list: HostData) => list.filter((item: HostData) => !query || (item.title + ' ' + item.project).toLowerCase().includes(query)).slice(0, RECENT_LIMIT);
 		fill('feed-attention', attention, attention.length > 0);
 		fill('feed-now', now, true);
-		fill('feed-recent', recent, true);
+		fill('feed-recent', matching(done), true);
+		fill('feed-failed', matching(failed), true);
 		// The summary tiles answer "what is going on" at a glance; each one jumps to its section.
-		for (const [id, count] of [['stat-now', now.length], ['stat-attention', attention.length], ['stat-recent', finished.length]] as const) { document.getElementById(id)!.textContent = String(count); }
-		const idle = document.querySelector('#feed-now .feed-empty') || el('p', 'feed-empty muted', L.idle);
-		if (!now.length) { document.getElementById('feed-now')!.append(idle); } else { idle.remove(); }
-		const none = document.querySelector('#feed-recent .feed-empty') || el('p', 'feed-empty muted', L.noRecent);
-		if (!finished.length) { document.getElementById('feed-recent')!.append(none); } else { none.remove(); }
+		for (const [id, count] of [['stat-now', now.length], ['stat-attention', attention.length], ['stat-recent', done.length], ['stat-failed', failed.length]] as const) { document.getElementById(id)!.textContent = String(count); }
+		for (const [section, empty, text] of [['feed-now', !now.length, L.idle], ['feed-recent', !done.length, L.noRecent], ['feed-failed', !failed.length, L.noFailed]] as const) {
+			const note = document.querySelector('#' + section + ' .feed-empty') || el('p', 'feed-empty muted', text);
+			if (empty) { document.getElementById(section)!.append(note); } else { note.remove(); }
+		}
 	}
 	/** Section titles and the filter come from the host copy. */
 	function renderTitles() {
-		for (const [id, key] of [['feed-attention-title', 'attention'], ['feed-now-title', 'now'], ['feed-recent-title', 'recent']]) { document.getElementById(id)!.textContent = L[key]; }
+		for (const [id, key] of [['feed-attention-title', 'attention'], ['feed-now-title', 'now'], ['feed-recent-title', 'recent'], ['feed-failed-title', 'failed']]) { document.getElementById(id)!.textContent = L[key]; }
 		(document.getElementById('feed-filter') as HTMLInputElement).placeholder = L.filter;
 		(document.getElementById('feed-filter') as HTMLInputElement).setAttribute('aria-label', L.filter);
 	}
