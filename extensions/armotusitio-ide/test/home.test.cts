@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { registerHome } = require('../src/home.ts');
 
-function harness() {
+function harness(options = undefined) {
 	const commands = new Map();
 	const calls = [];
 	let receiver, onDispose, update;
@@ -28,7 +28,7 @@ function harness() {
 	const controller = { async getProvider() { return { label: 'Codex', supported: true }; }, jobs: new Map(), progress: [], canRepeat(job) { return ['check', 'verify', 'test'].includes(job.action) && ['passed', 'failed', 'cancelled', 'ended'].includes(job.state); }, isBusy() { return false; }, async repeat(id) { calls.push(['repeat', id]); }, getHistory() { return [...this.jobs.values()]; }, onDidChangeTreeData(fn) { update = fn; return disposable; }, refresh() { update(); }, async refreshActivity() { }, async execute(...args) { calls.push(args); } };
 	const projects = [{ profile: { name: 'RedEvent', root: '/repo', actions: ['check'] }, folder: { uri: { toString: () => 'file:///repo' } } }];
 	const context = { extensionUri: 'file:///extension', subscriptions: [] };
-	registerHome(vscode, context, controller, () => projects, undefined, () => ({ views: () => [], toolResult: () => undefined, receive: async () => false, refresh: async () => { } }));
+	registerHome(vscode, context, controller, () => projects, options, () => ({ views: () => [], toolResult: () => undefined, receive: async () => false, refresh: async () => { } }));
 	commands.get('atsIde.home')();
 	return { commands, calls, panel, controller, context, vscode, receive: message => receiver(message) };
 }
@@ -40,7 +40,16 @@ test('home routes only declared project actions and fixed commands', async () =>
 	await h.receive({ action: 'execute', root: '/other', command: 'check' });
 	await h.receive({ action: 'workbench.action.terminal.new' });
 	await h.receive({ action: 'github' });
-	assert.deepEqual(h.calls, [['file:///repo', 'check'], 'atsIde.github']);
+	await h.receive({ action: 'alice' });
+	assert.deepEqual(h.calls, [['file:///repo', 'check'], 'atsIde.github', 'atsIde.alice']);
+});
+
+test('Inicio hands a request to Alice and keeps no conversation of its own', async () => {
+	const asked = [];
+	const h = harness({ chat: { ask: async (folder, text) => { asked.push([folder, text]); }, act: async () => false } });
+	await h.receive({ action: 'ask', folder: 'file:///repo', text: 'Agregá pruebas' });
+	await h.receive({ action: 'ask', folder: 'file:///repo', text: 42 });
+	assert.deepEqual({ asked, renamed: !/Chat Harness/.test(h.panel.webview.html) && /Alice/.test(h.panel.webview.html) }, { asked: [['file:///repo', 'Agregá pruebas']], renamed: true });
 });
 
 test('provider selector routes only an existing project URI to the fixed command', async () => {
@@ -56,7 +65,7 @@ test('home publishes actual session state, reuses one panel and excludes arbitra
 	await h.receive({ action: 'ready' });
 	// Inicio's control center fields (block AC) are checked on their own; the rest of the state keeps its contract.
 	const { inicio, folders, activity, ...state } = h.calls[0];
-	assert.deepEqual(JSON.parse(JSON.stringify({ ask: inicio.askTitle, folders, activity })), { ask: '¿Qué querés hacer?', folders: [], activity: [] });
+	assert.deepEqual(JSON.parse(JSON.stringify({ now: inicio.now, folders, activity })), { now: 'Ahora', folders: [], activity: [] });
 	assert.deepEqual(JSON.parse(JSON.stringify({ ...state, labels: undefined, nativeLabels: undefined })), { type: 'state', draftPersistence: false, trusted: true, projects: [{ name: 'RedEvent', root: '/repo', actions: ['check'], workflow: false, tools: [], provider: 'Codex', customProvider: false, providerSupported: true }], nativeProjects: [], workflows: [], jobs: [{ id: 'task', action: 'check', state: 'cancelled', project: '/repo', startedAt: 1000, endedAt: 2000, repeatable: true, repeatBlocked: false }], progress: [] });
 	assert.match(h.panel.webview.html, /default-src 'none'/);
 	assert.doesNotMatch(h.panel.webview.html, /unsafe-inline|command:|\/repo/);

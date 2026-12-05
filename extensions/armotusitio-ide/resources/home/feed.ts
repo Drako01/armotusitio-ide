@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-/* Inicio's control center: request field, attention, now and recent, rendered from the shared activity feed. */
+/* Inicio's control center: summary tiles, attention, now and recent, rendered from the shared activity feed. */
 
 const ACTIVE = ['queued', 'running', 'paused'];
 /** Filters appear only when there is enough to filter. */
@@ -75,27 +75,15 @@ function feedUi(ide: HostData) {
 		fill('feed-attention', attention, attention.length > 0);
 		fill('feed-now', now, true);
 		fill('feed-recent', recent, true);
+		// The summary tiles answer "what is going on" at a glance; each one jumps to its section.
+		for (const [id, count] of [['stat-now', now.length], ['stat-attention', attention.length], ['stat-recent', finished.length]] as const) { document.getElementById(id)!.textContent = String(count); }
 		const idle = document.querySelector('#feed-now .feed-empty') || el('p', 'feed-empty muted', L.idle);
 		if (!now.length) { document.getElementById('feed-now')!.append(idle); } else { idle.remove(); }
 		const none = document.querySelector('#feed-recent .feed-empty') || el('p', 'feed-empty muted', L.noRecent);
 		if (!finished.length) { document.getElementById('feed-recent')!.append(none); } else { none.remove(); }
 	}
-	function renderAsk() {
-		document.getElementById('ask-title')!.textContent = L.askTitle;
-		const text = document.getElementById('ask-text') as HTMLTextAreaElement;
-		text.placeholder = L.askPlaceholder; text.setAttribute('aria-label', L.askTitle);
-		document.getElementById('ask-hint')!.textContent = L.askHint;
-		document.getElementById('ask-send')!.textContent = L.ask;
-		const holder = document.getElementById('ask-project')!;
-		const current = (holder.querySelector('select') as HTMLSelectElement)?.value;
-		holder.textContent = '';
-		// The project is chosen only when there is a choice to make.
-		if (folders.length > 1) {
-			const select = el('select') as HTMLSelectElement; select.id = 'ask-folder'; select.setAttribute('aria-label', L.askProject);
-			for (const folder of folders) { const option = el('option', undefined, folder.name) as HTMLOptionElement; option.value = folder.id; select.append(option); }
-			if (current && folders.some((folder: HostData) => folder.id === current)) { select.value = current; }
-			holder.append(select);
-		}
+	/** Section titles and the filter come from the host copy. */
+	function renderTitles() {
 		for (const [id, key] of [['feed-attention-title', 'attention'], ['feed-now-title', 'now'], ['feed-recent-title', 'recent']]) { document.getElementById(id)!.textContent = L[key]; }
 		(document.getElementById('feed-filter') as HTMLInputElement).placeholder = L.filter;
 		(document.getElementById('feed-filter') as HTMLInputElement).setAttribute('aria-label', L.filter);
@@ -106,33 +94,64 @@ function feedUi(ide: HostData) {
 		strip.hidden = !projects.length;
 		for (const project of projects) { strip.append(el('span', 'project-chip' + (project.warning ? ' warning' : ''), project.name)); }
 	}
+	/** Alice's request box: it hands the text to Alice and holds no conversation. The project is asked only when there is a choice. */
+	function renderLauncher() {
+		const holder = document.getElementById('ask-project')!;
+		const current = holder.querySelector('select')?.value;
+		holder.textContent = '';
+		holder.hidden = folders.length < 2;
+		if (folders.length > 1) {
+			const select = el('select') as HTMLSelectElement; select.id = 'ask-folder'; select.setAttribute('aria-label', holder.dataset.label ?? '');
+			for (const folder of folders) { const option = el('option', undefined, folder.name) as HTMLOptionElement; option.value = folder.id; select.append(option); }
+			if (current && folders.some((folder: HostData) => folder.id === current)) { select.value = current; }
+			holder.append(select);
+		}
+		const none = !folders.length;
+		for (const control of document.querySelectorAll<HTMLTextAreaElement | HTMLButtonElement>('#ask-text, #ask-send, .suggestion')) { control.disabled = none; }
+		document.getElementById('ask-empty')!.hidden = !none;
+	}
+	function send() {
+		const text = document.getElementById('ask-text') as HTMLTextAreaElement;
+		const folder = (document.getElementById('ask-folder') as HTMLSelectElement | null)?.value || folders[0]?.id;
+		if (!text.value.trim() || !folder) { text.focus(); return; }
+		ide.postMessage({ action: 'ask', folder, text: text.value.trim() });
+		text.value = '';
+		const status = document.getElementById('ask-status')!;
+		status.textContent = status.dataset.sent ?? '';
+	}
 	function wire() {
-		document.getElementById('ask')!.addEventListener('submit', event => {
-			event.preventDefault();
-			const text = document.getElementById('ask-text') as HTMLTextAreaElement;
-			const folder = (document.getElementById('ask-folder') as HTMLSelectElement)?.value || folders[0]?.id;
-			if (!text.value.trim() || !folder) { return; }
-			ide.postMessage({ action: 'ask', folder, text: text.value });
-			text.value = '';
-		});
-		document.getElementById('ask-text')!.addEventListener('keydown', (event: KeyboardEvent) => {
-			if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); (document.getElementById('ask') as HTMLFormElement).requestSubmit(); }
-		});
 		document.getElementById('feed-filter')!.addEventListener('input', render);
+		document.getElementById('ask')!.addEventListener('submit', event => { event.preventDefault(); send(); });
+		const text = document.getElementById('ask-text') as HTMLTextAreaElement;
+		text.addEventListener('keydown', (event: KeyboardEvent) => {
+			if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) { event.preventDefault(); send(); }
+		});
+		text.addEventListener('input', () => { document.getElementById('ask-status')!.textContent = ''; });
+		// An idea starts the sentence; the user finishes it and decides when to send.
+		for (const chip of document.querySelectorAll<HTMLButtonElement>('.suggestion')) {
+			chip.addEventListener('click', () => { text.value = chip.dataset.prompt ?? ''; text.focus(); text.setSelectionRange(text.value.length, text.value.length); });
+		}
 	}
 	let wired = false;
 	return {
 		/** Full page state: labels, folders, projects and the feed. */
 		state(state: HostData) {
-			L = state.inicio; folders = state.folders || []; items = state.activity || [];
+			L = state.inicio; items = state.activity || []; folders = state.folders || [];
 			if (!wired) { wire(); wired = true; }
-			renderAsk(); render();
+			renderTitles(); renderLauncher(); render();
 			const listed = state.projects || [];
 			renderProjects([...listed.map((project: HostData) => ({ name: project.name, warning: !project.providerSupported })), ...(state.nativeProjects || []).filter((project: HostData) => !listed.some((other: HostData) => other.root === project.root)).map((project: HostData) => ({ name: project.name, warning: !!project.error }))]);
 		},
 		/** Live feed update: only the items. */
 		feed(next: HostData) { items = next || []; render(); },
-		draft(text: HostData) { const field = document.getElementById('ask-text') as HTMLTextAreaElement; field.value = text; field.focus(); },
+		/** Opens the task composer under "Mas" with an optional prefilled description. */
+		compose(text?: string) {
+			(document.getElementById('more') as HTMLDetailsElement).open = true;
+			(document.getElementById('task-composer') as HTMLDetailsElement).open = true;
+			const field = document.getElementById('task-text') as HTMLTextAreaElement;
+			if (text !== undefined) { field.value = text; }
+			field.scrollIntoView({ block: 'center' }); field.focus();
+		},
 		openMore() { (document.getElementById('more') as HTMLDetailsElement).open = true; }
 	};
 }
