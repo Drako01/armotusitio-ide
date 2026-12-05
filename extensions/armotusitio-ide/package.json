@@ -14,6 +14,9 @@
 		"vscode": "^1.144.0"
 	},
 	"main": "./dist/extension.js",
+	"enabledApiProposals": [
+		"contribTitleBar"
+	],
 	"activationEvents": [
 		"onView:atsHarness.tasks",
 		"onView:atsHarness.chat",
@@ -44,7 +47,7 @@
 				"id": "atsIde.harness",
 				"name": "harness",
 				"fullName": "ArmotuSitio Harness",
-				"description": "Chat Harness con el mismo agente, herramientas y permisos del panel, más consultas locales de Work Management.",
+				"description": "Alice con el mismo agente, herramientas y permisos del panel, más consultas locales de Work Management.",
 				"commands": [
 					{
 						"name": "permisos",
@@ -189,13 +192,13 @@
 					"type": "string",
 					"default": "",
 					"pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$",
-					"description": "Modelo de Codex para el Chat Harness y los agentes nativos. Vacio usa el predeterminado de la configuracion de Codex."
+					"description": "Modelo de Codex para Alice y los agentes nativos. Vacio usa el predeterminado de la configuracion de Codex."
 				},
 				"atsHarness.claudeModel": {
 					"type": "string",
 					"default": "",
 					"pattern": "^$|^[A-Za-z0-9][A-Za-z0-9._:\\[\\]-]{0,63}$",
-					"description": "Modelo o alias de Claude Code (opus, sonnet, haiku) para el Chat Harness y los agentes nativos. Vacio usa el predeterminado de Claude Code."
+					"description": "Modelo o alias de Claude Code (opus, sonnet, haiku) para Alice y los agentes nativos. Vacio usa el predeterminado de Claude Code."
 				},
 				"atsHarness.chatMode": {
 					"type": "string",
@@ -204,7 +207,7 @@
 						"ask"
 					],
 					"default": "act",
-					"description": "Modo del Chat Harness. «act» (Actuar): la IA cambia el código directamente, sin plan previo, dentro de la política de comandos del IDE. «ask» (Preguntar): solo conversa y propone planes que aprobás antes de ejecutar."
+					"description": "Modo de Alice. «act» (Actuar): la IA cambia el código directamente, sin plan previo, dentro de la política de comandos del IDE. «ask» (Preguntar): solo conversa y propone planes que aprobás antes de ejecutar."
 				},
 				"atsHarness.codexEffort": {
 					"type": "string",
@@ -305,7 +308,7 @@
 					"type": "boolean",
 					"default": false,
 					"scope": "application",
-					"description": "Permite que el Chat Harness modifique proyectos con Harness propio solo mientras el motor del proyecto confirme un lease exclusivo de escritura (protocolo v2). Si el motor no lo declara, lo ignora o crea tareas durante la ejecucion, la escritura se rechaza o se informa como violacion. Desactivado por defecto."
+					"description": "Permite que Alice modifique proyectos con Harness propio solo mientras el motor del proyecto confirme un lease exclusivo de escritura (protocolo v2). Si el motor no lo declara, lo ignora o crea tareas durante la ejecucion, la escritura se rechaza o se informa como violacion. Desactivado por defecto."
 				},
 				"atsHarness.actRouting": {
 					"type": "string",
@@ -319,7 +322,7 @@
 					],
 					"default": "auto",
 					"scope": "application",
-					"description": "Como enruta el Chat Harness los pedidos en modo Actuar. Las reglas son locales y no gastan llamadas al modelo; nunca cambian permisos."
+					"description": "Como enruta Alice los pedidos en modo Actuar. Las reglas son locales y no gastan llamadas al modelo; nunca cambian permisos."
 				},
 				"atsHarness.verifyE2e": {
 					"type": "boolean",
@@ -331,7 +334,7 @@
 					"type": "boolean",
 					"default": true,
 					"scope": "application",
-					"description": "En proyectos sin Harness propio, detecta los comandos de verificacion (test, lint, typecheck) y las instrucciones del repositorio (AGENTS.md, CLAUDE.md, CONTRIBUTING.md, etc.) para el Chat Harness. Solo lee archivos; nunca ejecuta nada al detectar, y cada comando pasa por la politica de comandos del IDE."
+					"description": "En proyectos sin Harness propio, detecta los comandos de verificacion (test, lint, typecheck) y las instrucciones del repositorio (AGENTS.md, CLAUDE.md, CONTRIBUTING.md, etc.) para Alice. Solo lee archivos; nunca ejecuta nada al detectar, y cada comando pasa por la politica de comandos del IDE."
 				},
 				"atsHarness.implementerMaxTurns": {
 					"type": "integer",
@@ -430,7 +433,7 @@
 					"minimum": 13,
 					"maximum": 256,
 					"scope": "application",
-					"description": "Tamano maximo, en KiB, de la instruccion que el Chat Harness envia a la IA. Tu mensaje actual siempre se envia completo; el historial antiguo y el detalle de skills y guias se resumen para entrar en este presupuesto."
+					"description": "Tamano maximo, en KiB, de la instruccion que Alice envia a la IA. Tu mensaje actual siempre se envia completo; el historial antiguo y el detalle de skills y guias se resumen para entrar en este presupuesto."
 				},
 				"atsHarness.providerCallsPer24h": {
 					"type": "integer",
@@ -513,6 +516,13 @@
 					"title": "ArmoTuSitio",
 					"icon": "resources/ats.svg"
 				}
+			],
+			"secondarySidebar": [
+				{
+					"id": "atsHarnessSecondary",
+					"title": "Alice",
+					"icon": "resources/alice.svg"
+				}
 			]
 		},
 		"views": {
@@ -524,14 +534,34 @@
 				{
 					"type": "webview",
 					"id": "atsHarness.chat",
-					"name": "Chat Harness"
+					"name": "Alice"
+				}
+			],
+			"atsHarnessSecondary": [
+				{
+					"type": "webview",
+					"id": "atsHarness.chatSecondary",
+					"name": "Alice"
 				}
 			]
 		},
 		"commands": [
 			{
 				"command": "atsIde.chatSidebar",
-				"title": "ArmoTuSitio: Abrir Chat Lateral"
+				"title": "ArmoTuSitio: Abrir Alice en la Barra Lateral"
+			},
+			{
+				"command": "atsIde.chatSecondarySidebar",
+				"title": "ArmoTuSitio: Abrir Alice en la Barra Lateral Secundaria"
+			},
+			{
+				"command": "atsIde.alice",
+				"title": "Abrir Alice",
+				"category": "ArmoTuSitio",
+				"icon": {
+					"light": "resources/alice-light.svg",
+					"dark": "resources/alice.svg"
+				}
 			},
 			{
 				"command": "atsHarness.nativeRemoveConfiguration",
@@ -631,7 +661,7 @@
 			},
 			{
 				"command": "atsHarness.nativeChatToolRestore",
-				"title": "ArmoTuSitio: Restaurar checkpoint de herramienta del Chat Harness"
+				"title": "ArmoTuSitio: Restaurar checkpoint de herramienta de Alice"
 			},
 			{
 				"command": "atsHarness.nativeWorktreeIntegrate",
@@ -700,7 +730,7 @@
 			},
 			{
 				"command": "atsIde.chat",
-				"title": "ArmotuSitio: Chat Harness",
+				"title": "ArmotuSitio: Abrir Alice en el Editor",
 				"icon": "$(comment-discussion)"
 			},
 			{
@@ -794,6 +824,20 @@
 			}
 		],
 		"menus": {
+			"titleBar": [
+				{
+					"command": "atsIde.alice",
+					"group": "navigation",
+					"when": "config.atsHarness.enabled"
+				}
+			],
+			"editor/title": [
+				{
+					"command": "atsIde.alice",
+					"group": "navigation",
+					"when": "config.atsHarness.enabled"
+				}
+			],
 			"commandPalette": [
 				{
 					"command": "atsIde.openRunDiff",

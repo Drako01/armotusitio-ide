@@ -27,7 +27,7 @@ test('provider states use distinct visible symbols and full accessible names, wi
 		assert.equal(new Set(symbols).size, 6);
 		assert.equal(await page.locator('#provider-identity').textContent(), 'Claude Code');
 		await page.focus('[data-provider="claude"]'); await page.keyboard.press('ArrowRight');
-		assert.deepEqual(await page.evaluate(() => window.sent.at(-1)), { action: 'provider', provider: 'codex' });
+		assert.deepEqual(await page.evaluate(() => window.sent.at(-1)), { action: 'provider', provider: 'codex+claude' });
 		value.chat.provider = 'codex'; await push(value);
 		assert.equal(await page.locator('#provider-identity').textContent(), 'Codex');
 		assert.equal(await page.locator('[data-provider="codex"]').getAttribute('aria-checked'), 'true');

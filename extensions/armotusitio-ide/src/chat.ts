@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import { oneOf, parseChatMessage, type ChatWebviewMessage } from './chat-protocol.ts';
 const CHAT_PROVIDERS = ['codex', 'claude'] as const;
+/** The selector also offers the explicit collaborative mode; accounts, models and efforts stay per provider. */
+const CHAT_PROVIDER_CHOICES = [...CHAT_PROVIDERS, 'codex+claude'] as const;
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
@@ -58,7 +60,7 @@ function createHandler(vscode: any, controller: any, projects: any, mcp: any) {
 			if (action === 'comandos' && !words.length) {
 				const all = await projects();
 				const local = await controller.nativeProjects?.() || [];
-				return [...all.map(({ profile }: any) => profile.name + ': ' + (profile.actions.join(', ') || t('Preparar una tarea con el Harness del proyecto'))), ...local.map((project: any) => project.name + ': ' + t('Conversar, planificar y ejecutar con aprobaci\u00f3n desde Chat Harness'))].join('\n') || t('Abr\u00ed una carpeta para detectar su Harness o configurar el incluido en el IDE.');
+				return [...all.map(({ profile }: any) => profile.name + ': ' + (profile.actions.join(', ') || t('Preparar una tarea con el Harness del proyecto'))), ...local.map((project: any) => project.name + ': ' + t('Conversar, planificar y ejecutar con aprobaci\u00f3n desde Alice'))].join('\n') || t('Abr\u00ed una carpeta para detectar su Harness o configurar el incluido en el IDE.');
 			}
 			if (action === 'estado' && !words.length) {
 				await controller.refreshActivity();
@@ -79,10 +81,10 @@ function createHandler(vscode: any, controller: any, projects: any, mcp: any) {
 			}
 			const commands = chatCommands(t);
 			// These need the open conversation, which only Chat Harness has.
-			if (commands.some((command: any) => command.session && command.name === action)) { return t('El comando /{0} funciona solo dentro de Chat Harness (ArmoTuSitio: Chat Harness).', action); }
+			if (commands.some((command: any) => command.session && command.name === action)) { return t('El comando /{0} funciona solo dentro de Alice (ArmoTuSitio: Abrir Alice).', action); }
 			const localCommands = commands.filter((command: any) => command.name !== 'ayuda').map((command: any) => command.name);
 			// Free text is a conversation with the selected AI; only Chat Harness hosts that flow.
-			if (!localCommands.includes(action)) { return t('Para conversar con la IA, planificar y ejecutar cambios abr\u00ed Chat Harness (ArmoTuSitio: Chat Harness). Ac\u00e1 solo se aceptan comandos.') + '\n' + help(); }
+			if (!localCommands.includes(action)) { return t('Para conversar con la IA, planificar y ejecutar cambios abr\u00ed Alice (ArmoTuSitio: Abrir Alice). Ac\u00e1 solo se aceptan comandos.') + '\n' + help(); }
 			if (!mcp.enabled()) { return t('Work Management es opcional y est\u00e1 desactivado en este workspace. Pod\u00e9s conversar y ejecutar tareas sin conectarlo. Para usar tarjetas y tableros, habilit\u00e1 ArmotuSitio MCP desde el indicador del chat.'); }
 			if (action === 'mcp' && !words.length) {
 				const tools = await mcp.client.tools(token);
@@ -159,7 +161,8 @@ async function probeProvider(provider: any, diagnose = diagnoseProvider) {
 /** Webview copy. Templates pass their own placeholders so the webview fills them with live values. */
 function labels(t: any) {
 	return {
-		title: t('Chat Harness'), project: t('Proyecto'), provider: t('IA'), codex: 'Codex', claude: 'Claude Code',
+		title: 'Alice', project: t('Proyecto'), provider: t('IA'), codex: 'Codex', claude: 'Claude Code', collaborative: 'Codex + Claude', collaborativeHint: t('Codex implementa y corrige; Claude revisa en solo lectura'),
+		retryReview: t('Reintentar revisi\u00f3n'), collaborationTurns: t('Turnos de Codex + Claude'), collaborationRoles: { implementer: t('Implementa'), reviewer: t('Revisa'), corrector: t('Corrige'), validation: t('Valida') },
 		model: t('Modelo de {0}', '{0}'), modelDefault: t('Predeterminado: {0}', '{0}'), modelCliDefault: t('Modelo predeterminado'),
 		effort: t('Razonamiento de {0}', '{0}'), effortShort: t('Razonamiento'), effortDefault: t('Razonamiento: predeterminado'), effortLevels: { low: t('Bajo'), medium: t('Medio'), high: t('Alto'), xhigh: t('Extra alto'), max: t('M\u00e1ximo') },
 		effortHint: t('M\u00e1s razonamiento: respuestas m\u00e1s pensadas, pero m\u00e1s lentas y con m\u00e1s consumo. Algunos niveles dependen del modelo.'),
@@ -298,7 +301,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 	if (vscode.window?.createStatusBarItem) {
 		const shortcut = vscode.window.createStatusBarItem('atsHarness.chat', vscode.StatusBarAlignment.Left, 19);
 		context.subscriptions.push(shortcut);
-		shortcut.name = t('Chat del Harness'); shortcut.text = '$(comment-discussion) Chat Harness';
+		shortcut.name = 'Alice'; shortcut.text = '$(comment-discussion) Alice';
 		shortcut.tooltip = t('Conversar con la IA, planificar y ejecutar cambios con aprobaci\u00f3n.'); shortcut.command = 'atsIde.chat';
 		const update = () => vscode.workspace.getConfiguration('atsHarness').get('enabled', true) ? shortcut.show() : shortcut.hide();
 		update();
@@ -577,7 +580,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 	const report = (folder: any, error: any) => {
 		const entry = folder && sessions.get(folder.uri.toString());
 		if (entry?.loaded) { void entry.session.note(describeFailure(t, error), 'error').catch(() => undefined); }
-		else { void vscode.window.showErrorMessage(t('Chat Harness: {0}', harnessErrorCode(error))); }
+		else { void vscode.window.showErrorMessage(t('Alice: {0}', harnessErrorCode(error))); }
 	};
 	const receive = async (message: ChatWebviewMessage, source?: any, participantTurn?: ParticipantTurn) => {
 		const folder = selectedFolder();
@@ -752,6 +755,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			}
 			if (action === 'approve' && typeof message.digest === 'string' && /^[a-f0-9]{64}$/.test(message.digest)) { await session.approve(message.digest); }
 			if (action === 'continue' && typeof message.messageId === 'string' && message.messageId.length <= 64) { await session.continueRun(message.messageId); }
+			if (action === 'retryReview') { await session.retryReview(); }
 			if (action === 'discard' && typeof message.messageId === 'string' && message.messageId.length <= 64) {
 				if (await confirmDiscard()) { await session.discardRun(message.messageId); }
 			}
@@ -795,7 +799,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			}
 			if (action === 'openHome') { await vscode.commands.executeCommand('atsIde.home'); }
 			if (action === 'cancel') { session.cancel(); }
-			if (action === 'provider' && oneOf(CHAT_PROVIDERS, message.provider)) { await session.selectProvider(message.provider); }
+			if (action === 'provider' && oneOf(CHAT_PROVIDER_CHOICES, message.provider)) { await session.selectProvider(message.provider); }
 			if (action === 'accounts') { await vscode.commands.executeCommand('atsHarness.accounts.open'); void refreshAccounts(folder).catch(() => undefined); }
 			if (action === 'account' && profiles && oneOf(CHAT_PROVIDERS, message.provider) && typeof message.profileId === 'string' && folder) {
 				// The choice applies to new runs; a session that already exists keeps the account it started with.
@@ -853,7 +857,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 					}
 					if (!opened && ((snapshot.approvals?.length ?? 0) > 0 || (snapshot.questions?.length ?? 0) > 0)) {
 						opened = true;
-						stream.progress?.(t('Revis\u00e1 la aprobaci\u00f3n o pregunta en Chat Harness.'));
+						stream.progress?.(t('Revis\u00e1 la aprobaci\u00f3n o pregunt\u00e1 en Alice.'));
 						void Promise.resolve(vscode.commands.executeCommand('atsIde.chat')).catch(() => undefined);
 					}
 					// send() may drain later queued turns. This request stops observing/cancelling at its own safe point.
@@ -875,9 +879,9 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			try {
 				const sending = receive({ action: 'send', text: request.command ? '/' + request.command + ' ' + request.prompt : request.prompt }, undefined, turn);
 				await Promise.race([sending, finished]);
-				if (turn.queued) { write(t('Mensaje en cola. Pod\u00e9s seguirlo en Chat Harness.')); }
+				if (turn.queued) { write(t('Mensaje en cola. Pod\u00e9s seguirlo en Alice.')); }
 				else if (!completed) { observing = true; observer(entry.session.snapshot()); }
-				stream.button?.({ command: 'atsIde.chat', title: t('Abrir Chat Harness') });
+				stream.button?.({ command: 'atsIde.chat', title: t('Abrir Alice') });
 			} finally {
 				observing = false; cancellation?.dispose();
 				const listeners = participantObservers.get(key); listeners?.delete(observer); if (!listeners?.size) { participantObservers.delete(key); }
@@ -894,7 +898,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 		current.webview.options = surfaceOptions;
 		const nonce = randomBytes(24).toString('base64');
 		const uri = (name: any) => current.webview.asWebviewUri(vscode.Uri.joinPath(resources, name)).toString();
-		current.webview.html = `<!doctype html><html lang="es-AR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${current.webview.cspSource} data:; style-src ${current.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri('chat.css')}"><title>Chat Harness</title></head><body><div id="app" class="chat-app" data-logo="${uri('logo.png')}"></div><script nonce="${nonce}" src="${current.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'dist', 'chat.js'))}"></script></body></html>`;
+		current.webview.html = `<!doctype html><html lang="es-AR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${current.webview.cspSource} data:; style-src ${current.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri('chat.css')}"><title>Alice</title></head><body><div id="app" class="chat-app" data-logo="${uri('logo.png')}"></div><script nonce="${nonce}" src="${current.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'dist', 'chat.js'))}"></script></body></html>`;
 		const subscriptions = [current.webview.onDidReceiveMessage((raw: unknown) => {
 			// The webview is the untrusted side: only a known action made of plain data is dispatched (audit P09).
 			const message = parseChatMessage(raw);
@@ -916,12 +920,22 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 	};
 	context.subscriptions.push(vscode.commands.registerCommand('atsIde.chat', () => {
 		if (panel) { panel.reveal(); return; }
-		panel = vscode.window.createWebviewPanel('atsIde.chat', t('Chat Harness'), vscode.ViewColumn.One, { ...surfaceOptions, retainContextWhenHidden: true });
+		panel = vscode.window.createWebviewPanel('atsIde.chat', 'Alice', vscode.ViewColumn.One, { ...surfaceOptions, retainContextWhenHidden: true });
 		attachSurface(panel);
 	}));
 	context.subscriptions.push(vscode.commands.registerCommand('atsIde.chatSidebar', () => vscode.commands.executeCommand('atsHarness.chat.focus')));
+	context.subscriptions.push(vscode.commands.registerCommand('atsIde.chatSecondarySidebar', () => vscode.commands.executeCommand('atsHarness.chatSecondary.focus')));
+	// The title bar button: focus Alice where it is already shown, else open it in the secondary side bar. Never a second panel or a new conversation.
+	context.subscriptions.push(vscode.commands.registerCommand('atsIde.alice', () => {
+		const shown = [...surfaces.keys()].find((surface: any) => surface.visible) ?? panel;
+		if (shown && shown === panel) { panel.reveal(); return; }
+		return vscode.commands.executeCommand((shown?.viewType ?? 'atsHarness.chatSecondary') + '.focus');
+	}));
 	if (vscode.window?.registerWebviewViewProvider) {
-		context.subscriptions.push(vscode.window.registerWebviewViewProvider('atsHarness.chat', { resolveWebviewView: attachSurface }, { webviewOptions: { retainContextWhenHidden: true } }));
+		// The same chat surface lives in the primary and the secondary side bar; both share sessions and state.
+		for (const view of ['atsHarness.chat', 'atsHarness.chatSecondary']) {
+			context.subscriptions.push(vscode.window.registerWebviewViewProvider(view, { resolveWebviewView: attachSurface }, { webviewOptions: { retainContextWhenHidden: true } }));
+		}
 	}
 
 	if (vscode.workspace.onDidChangeConfiguration) {
@@ -947,16 +961,17 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 	if (vscode.workspace.onDidGrantWorkspaceTrust) { context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => { publish(); void receive({ action: 'ready' }); })); }
 	context.subscriptions.push({ dispose() { for (const entry of sessions.values()) { entry.session?.cancel(); } mcpCheck?.cancel(); for (const surface of surfaces.keys()) { surface.dispose?.(); } surfaces.clear(); drafts.clear(); } });
 	/** Select a project in the chat and show it; Inicio uses this so both views share one conversation. */
-	const focus = async (folder: any) => {
+	const focus = async (folder: any, command = 'atsIde.chat') => {
 		await context.workspaceState?.update('atsChat.folder', folder.uri.toString());
-		await vscode.commands.executeCommand('atsIde.chat');
+		await vscode.commands.executeCommand(command);
 		publish(folder);
 	};
 	/** Inicio's request field: the same circuit, limit and validation as typing in the chat. */
 	const ask = async (folderUri: string, text: string) => {
 		const folder = folders().find((item: any) => item.uri.toString() === folderUri);
 		if (!folder || typeof text !== 'string' || !text.trim()) { return; }
-		await focus(folder);
+		// Next to the code: the surface already showing Alice, else the secondary side bar.
+		await focus(folder, 'atsIde.alice');
 		void receive({ action: 'send', text }).catch(error => report(folder, error));
 	};
 	/**

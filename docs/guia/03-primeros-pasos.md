@@ -1,6 +1,6 @@
 # 3. Primeros pasos
 
-[← Anterior: Instalación](02-instalacion.md) · [Índice](../../README.md#índice) · [Siguiente: Chat Harness →](04-chat-harness.md)
+[← Anterior: Instalación](02-instalacion.md) · [Índice](../../README.md#índice) · [Siguiente: Alice →](04-chat-harness.md)
 
 Abrí la paleta de comandos con `Ctrl+Shift+P` (`Cmd+Shift+P` en macOS). Todos los comandos propios empiezan con **ArmotuSitio:**.
 
@@ -22,20 +22,20 @@ Ejecutá **ArmotuSitio: Elegir IA del Harness** y elegí Claude Code o Codex. Po
 
 ## 4. Abrí el chat
 
-Ejecutá **ArmotuSitio: Chat Harness** y escribí lo que necesitás, por ejemplo:
+Ejecutá **ArmoTuSitio: Abrir Alice** (o el icono de Alice en la barra superior) y escribí lo que necesitás, por ejemplo:
 
 ```text
 Agregá validación de email al formulario de registro y corré los tests.
 ```
 
-La IA te va a mostrar lo que hace en una línea de tiempo y te va a pedir permiso con una tarjeta cuando quiera hacer algo sensible. Seguí con [Chat Harness](04-chat-harness.md) para ver cómo funciona.
+La IA te va a mostrar lo que hace en una línea de tiempo y te va a pedir permiso con una tarjeta cuando quiera hacer algo sensible. Seguí con [Alice](04-chat-harness.md) para ver cómo funciona.
 
 ## Comandos más usados
 
 | Comando | Qué hace |
 |---|---|
 | ArmotuSitio: Inicio | Pantalla de inicio con proyectos y tareas. |
-| ArmotuSitio: Chat Harness | Abre el chat con la IA. |
+| ArmoTuSitio: Abrir Alice | Abre Alice, la asistente de IA. También está en la barra superior. |
 | ArmoTuSitio: Revisar mi entorno | Diagnóstico de la máquina. |
 | ArmoTuSitio: Gestionar permisos | Ver y editar tus reglas de permisos. |
 | ArmoTuSitio: Ver cambios de una ejecución | Diff de lo que cambió la IA en una corrida. |

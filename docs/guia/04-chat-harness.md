@@ -1,8 +1,8 @@
-# 4. Chat Harness
+# 4. Alice
 
 [← Anterior: Primeros pasos](03-primeros-pasos.md) · [Índice](../../README.md#índice) · [Siguiente: Configuración →](05-configuracion.md)
 
-El Chat Harness es una conversación con Claude Code o Codex dentro del IDE. La IA trabaja sobre tu proyecto y el IDE controla cada acción sensible.
+Alice es una conversación con Claude Code o Codex dentro del IDE. La IA trabaja sobre tu proyecto y el IDE controla cada acción sensible.
 
 ## Modos
 

@@ -9,6 +9,7 @@ const renderTools = require('./tools.ts').toolsUi(ide);
 const inicio = require('./home/feed.ts').feedUi(ide);
 document.addEventListener('click', event => {
 	const button = (event.target as Element).closest<HTMLButtonElement>('button[data-action]');
+	if (button && !button.disabled && button.dataset.action === 'prepare') { inicio.compose(); return; }
 	if (button && !button.disabled && button.dataset.action === 'compose') {
 		inicio.openMore();
 		const composer = document.getElementById('task-composer') as HTMLDetailsElement;
@@ -23,8 +24,8 @@ window.addEventListener('message', event => {
 	const state = event.data;
 	if (state.type === 'restoreDraft') { const field = document.getElementById('task-text') as HTMLTextAreaElement; const project = document.getElementById('task-project') as HTMLSelectElement; if (project.value === state.root && !field.value && !field.dataset.userEdited && typeof state.text === 'string') { field.value = state.text; } return; }
 	if (state.type === 'reveal') { inicio.openMore(); require('./workflow.ts').revealTask(state.id, state.project); ide.postMessage({ action: 'refresh' }); return; }
-	// A prompt passed to `atsIde.home` fills the request field, which goes through the chat.
-	if (state.type === 'draft' && typeof state.text === 'string') { inicio.draft(state.text); return; }
+	// A prompt passed to `atsIde.home` prefills the task composer; nothing runs until the user prepares and approves it.
+	if (state.type === 'draft' && typeof state.text === 'string') { inicio.compose(state.text); return; }
 	if (state.type === 'feed') { inicio.feed(state.items); return; }
 	if (state.type === 'openMore') { inicio.openMore(); return; }
 	if (state.type !== 'state') { return; }

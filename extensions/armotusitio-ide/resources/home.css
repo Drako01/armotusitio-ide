@@ -2,8 +2,35 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-body { margin: 0; background: var(--vscode-editor-background); color: var(--vscode-editor-foreground); font-family: var(--vscode-font-family); }
-main { max-width: 920px; margin: 0 auto; padding: 40px 32px 32px; }
+/* ArmotuSitio palette, set on body because the webview host writes the theme variables inline on html. High contrast keeps the theme. */
+body:not(.vscode-high-contrast) {
+	--ats-accent: #ffd60a; --ats-accent-strong: #f5c400; --ats-on-accent: #0a1322;
+	--ats-blue: #2563eb; --ats-navy: #0f1b2e;
+	--ats-bg: #0a1322; --ats-surface: rgba(255, 255, 255, .045); --ats-surface-hover: rgba(255, 255, 255, .08);
+	--ats-border: rgba(255, 255, 255, .1); --ats-text: #e8eaf2; --ats-muted: #a3a9bf;
+	--ats-ok: #4ade80; --ats-warn: #fbbf24; --ats-danger: #f87171; --ats-run: #60a5fa;
+	--ats-radius: 14px; --ats-radius-sm: 8px; --ats-shadow: 0 10px 30px rgba(3, 6, 20, .45);
+	--vscode-editor-foreground: var(--ats-text); --vscode-foreground: var(--ats-text); --vscode-descriptionForeground: var(--ats-muted);
+	--vscode-panel-border: var(--ats-border); --vscode-textLink-foreground: var(--ats-accent); --vscode-textLink-activeForeground: var(--ats-accent-strong);
+	--vscode-button-background: var(--ats-accent); --vscode-button-hoverBackground: #ffe14d; --vscode-button-foreground: var(--ats-on-accent);
+	--vscode-button-secondaryBackground: var(--ats-surface-hover); --vscode-button-secondaryHoverBackground: rgba(255, 255, 255, .14); --vscode-button-secondaryForeground: var(--ats-text);
+	--vscode-input-background: rgba(255, 255, 255, .05); --vscode-input-foreground: var(--ats-text); --vscode-dropdown-background: #13213a; --vscode-dropdown-foreground: var(--ats-text);
+	--vscode-focusBorder: var(--ats-accent); --vscode-list-hoverBackground: var(--ats-surface-hover);
+	--vscode-editorWarning-foreground: var(--ats-warn); --vscode-errorForeground: var(--ats-danger); --vscode-testing-iconPassed: var(--ats-ok); --vscode-progressBar-background: var(--ats-run);
+	color-scheme: dark;
+}
+body.vscode-light:not(.vscode-high-contrast) {
+	--ats-bg: #f4f6fa; --ats-surface: #fff; --ats-surface-hover: #eaf0fa; --ats-border: rgba(15, 27, 46, .14); --ats-text: #1b1d2b; --ats-muted: #565b73;
+	--ats-ok: #15803d; --ats-warn: #b45309; --ats-danger: #b91c1c; --ats-run: #1d4ed8; --ats-shadow: 0 10px 30px rgba(15, 27, 46, .12);
+	--vscode-editor-foreground: var(--ats-text); --vscode-foreground: var(--ats-text); --vscode-descriptionForeground: var(--ats-muted); --vscode-panel-border: var(--ats-border);
+	--vscode-textLink-foreground: #1d4ed8; --vscode-textLink-activeForeground: #1e40af; --vscode-focusBorder: #1d4ed8; --vscode-button-background: var(--ats-navy); --vscode-button-hoverBackground: #1b2c47; --vscode-button-foreground: #fff;
+	--vscode-button-secondaryBackground: var(--ats-surface-hover); --vscode-button-secondaryHoverBackground: #dde6f5; --vscode-button-secondaryForeground: var(--ats-text);
+	--vscode-input-background: #fff; --vscode-input-foreground: var(--ats-text); --vscode-dropdown-background: #fff; --vscode-dropdown-foreground: var(--ats-text); --vscode-list-hoverBackground: var(--ats-surface-hover);
+	--vscode-editorWarning-foreground: var(--ats-warn); --vscode-errorForeground: var(--ats-danger); --vscode-testing-iconPassed: var(--ats-ok); --vscode-progressBar-background: var(--ats-run);
+	color-scheme: light;
+}
+body { margin: 0; min-height: 100vh; background: radial-gradient(1100px 520px at -10% -15%, rgba(255, 214, 10, .09), transparent 60%), radial-gradient(1000px 560px at 110% 110%, rgba(37, 99, 235, .16), transparent 60%), var(--ats-bg); color: var(--ats-text); font-family: var(--vscode-font-family); font-size: 13px; }
+main { max-width: 1040px; margin: 0 auto; padding: 32px 32px 40px; }
 header { display: flex; align-items: center; gap: 24px; margin-bottom: 32px; }
 header img { border-radius: 20px; flex-shrink: 0; }
 .eyebrow { letter-spacing: .18em; font-size: 11px; font-weight: 600; color: var(--vscode-descriptionForeground); }
@@ -78,10 +105,6 @@ li { line-height: 1.8; }
 
 .diff-added { color: var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-foreground)); }
 .diff-removed { color: var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-foreground)); }
-.workspace-header { gap: 16px; margin-bottom: 24px; }
-.workspace-header img { width: 32px; height: 32px; border-radius: 6px; }
-.workspace-header h1 { font-size: 24px; letter-spacing: -.02em; margin: 4px 0; }
-.workspace-header .eyebrow { margin: 0; letter-spacing: .08em; }
 .project-overview:first-child { border-top: 0; padding-top: 0; }
 .project-overview h3 { font-size: 15px; overflow-wrap: anywhere; }
 .engine-label { margin: 6px 0; font-size: 12px; color: var(--vscode-descriptionForeground); }
@@ -101,37 +124,113 @@ summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-of
 #task-composer section { margin-top: 16px; }
 @media (max-width: 360px) { .local-task-row { align-items: flex-start; flex-direction: column; gap: 8px; } }
 
-/* Inicio control center (block AC): whitespace over boxes, color only for state, works at 300px. */
-.workspace-header { gap: 10px; margin-bottom: 20px; }
-.workspace-header h1 { font-size: 20px; margin: 0; letter-spacing: 0; }
-.ask { display: grid; gap: 8px; }
-.ask-title { margin: 0; font-size: 18px; font-weight: 600; }
-.ask textarea, .ask select, #feed-filter { box-sizing: border-box; width: 100%; font: inherit; color: var(--vscode-input-foreground); background: var(--vscode-input-background); border: 1px solid var(--vscode-input-border, var(--vscode-panel-border)); border-radius: 4px; padding: 8px; }
-.ask textarea { resize: vertical; min-height: 56px; }
-.ask textarea:focus-visible, .ask select:focus-visible, #feed-filter:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 1px; }
-.ask-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.ask-row p { margin: 0; font-size: 12px; }
-.feed-section { margin-top: 28px; }
-.feed-section h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--vscode-descriptionForeground); margin-bottom: 8px; }
-.feed-section.attention h2 { color: var(--vscode-editorWarning-foreground); }
-.feed-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
-.feed-item { display: grid; gap: 4px; padding: 8px 0 8px 10px; border-left: 3px solid var(--vscode-panel-border); }
-.feed-item.needs { border-left-color: var(--vscode-editorWarning-foreground); }
-.feed-item.state-running { border-left-color: var(--vscode-progressBar-background); }
-.feed-item.state-failed, .feed-item.state-blocked { border-left-color: var(--vscode-errorForeground); }
-.feed-item.state-completed { border-left-color: var(--vscode-testing-iconPassed, var(--vscode-panel-border)); }
+/* Inicio: hero, summary tiles, quick actions and activity cards. Color carries state; icons and text keep it readable without color. */
+.hero { position: relative; overflow: hidden; display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(240px, 1fr); gap: 28px; align-items: start; padding: 34px; margin: 0 0 24px; border-radius: 20px; color: #fff; border: 1px solid rgba(255, 214, 10, .22); background: radial-gradient(560px 220px at -6% -18%, rgba(255, 214, 10, .42), transparent 62%), radial-gradient(620px 300px at 108% 118%, rgba(37, 99, 235, .55), transparent 64%), linear-gradient(150deg, #0b1626 0%, #0f1d33 55%, #10264a 100%); box-shadow: var(--ats-shadow); }
+.hero::before, .hero::after { content: ''; position: absolute; border-radius: 50%; pointer-events: none; }
+.hero::before { top: -268px; left: -300px; width: 640px; height: 300px; border-bottom: 3px solid rgba(255, 214, 10, .9); box-shadow: 0 22px 46px -16px rgba(255, 214, 10, .55); transform: rotate(-10deg); }
+.hero::after { bottom: -230px; right: -180px; width: 700px; height: 320px; border-top: 2px solid rgba(96, 165, 250, .7); box-shadow: 0 -22px 60px -18px rgba(37, 99, 235, .6); background: radial-gradient(closest-side, rgba(37, 99, 235, .22), transparent); transform: rotate(-8deg); }
+.hero-main, .hero-flow { position: relative; z-index: 1; min-width: 0; }
+.hero-main { display: grid; gap: 16px; }
+.hero-brand { display: flex; align-items: center; gap: 14px; }
+.hero-brand img { width: 44px; height: 44px; border-radius: 12px; background: rgba(0, 0, 0, .28); padding: 6px; box-sizing: border-box; }
+.hero .eyebrow { margin: 0; color: var(--ats-accent); letter-spacing: .14em; text-transform: uppercase; }
+.hero h1 { margin: 4px 0 0; font-size: clamp(24px, 3.6vw, 34px); font-weight: 700; letter-spacing: -.02em; color: #fff; }
+.hero-lead { margin: 0; max-width: 58ch; font-size: 14px; line-height: 1.6; color: rgba(255, 255, 255, .86); }
+.launcher { display: grid; gap: 12px; }
+.launcher-project select { width: auto; max-width: 100%; min-height: 30px; padding: 4px 10px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .28); }
+.launcher-project option { color: #1b1d2b; background: #fff; }
+.launcher-box { display: flex; align-items: flex-end; gap: 10px; padding: 10px 10px 10px 16px; border-radius: 18px; background: #fff; box-shadow: 0 18px 40px rgba(3, 8, 18, .55), 0 0 0 1px rgba(255, 255, 255, .6) inset; transition: box-shadow .2s ease; }
+.launcher-box:focus-within { box-shadow: 0 18px 40px rgba(3, 8, 18, .55), 0 0 0 3px var(--ats-accent); }
+.launcher-mark { align-self: center; color: var(--ats-navy); flex-shrink: 0; }
+.hero .launcher textarea { flex: 1; min-height: 52px; max-height: 180px; margin: 0; padding: 6px 0; border: 0; resize: none; background: transparent; color: #1b1d2b; font-size: 14px; line-height: 1.5; outline: none; }
+.hero .launcher textarea::placeholder { color: #6b6f86; }
+.hero .launcher textarea:disabled { cursor: not-allowed; }
+.hero .launcher-send { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 42px; width: 42px; height: 42px; min-height: 42px; padding: 0; border: 0; border-radius: 14px; color: var(--ats-on-accent); background: linear-gradient(180deg, #ffe14d, var(--ats-accent)); box-shadow: 0 6px 18px rgba(255, 214, 10, .45); transition: transform .15s ease, box-shadow .15s ease; }
+.hero .launcher-send:not(:disabled):hover { background: linear-gradient(180deg, #fef08a, var(--ats-accent-strong)); transform: translateY(-1px); }
+.hero .launcher-send:focus-visible { outline: 2px solid #1d4ed8; outline-offset: 2px; }
+.suggestions { display: flex; flex-wrap: wrap; gap: 8px; }
+.hero .suggestion { min-height: 32px; padding: 5px 14px; border-radius: 999px; font-size: 12px; color: #fff; background: rgba(255, 255, 255, .1); border: 1px solid rgba(255, 255, 255, .24); transition: background .15s ease, border-color .15s ease; }
+.hero .suggestion:not(:disabled):hover { background: rgba(255, 214, 10, .12); border-color: var(--ats-accent); color: var(--ats-accent); }
+.launcher-keys, .launcher-empty { margin: 0; font-size: 12px; line-height: 1.7; color: rgba(255, 255, 255, .74); }
+.launcher-empty { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: #fff; }
+.launcher kbd { display: inline-block; padding: 0 6px; border-radius: 5px; font: 11px/18px var(--vscode-editor-font-family, monospace); color: #fff; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .25); }
+.launcher-status { margin: 0; min-height: 0; font-size: 12px; font-weight: 600; color: var(--ats-accent); }
+.launcher-status:empty { display: none; }
+.hero .ghost { min-height: 32px; padding: 5px 14px; border-radius: 999px; color: #fff; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .3); }
+.hero .ghost:not(:disabled):hover { background: rgba(255, 255, 255, .2); }
+.hero .link-button { justify-self: start; min-height: 24px; padding: 0; border: 0; background: transparent; color: rgba(255, 255, 255, .82); text-decoration: underline; text-underline-offset: 3px; }
+.hero .link-button:not(:disabled):hover { background: transparent; color: #fff; }
+.hero button:focus-visible { outline: 2px solid #fff; outline-offset: 3px; }
+.hero-flow { padding: 22px; border-radius: 16px; background: rgba(5, 11, 22, .5); border: 1px solid rgba(255, 255, 255, .12); }
+.hero-flow h2 { margin: 0 0 16px; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: rgba(255, 255, 255, .8); }
+.hero-flow ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 14px; }
+.hero-flow li { position: relative; display: grid; grid-template-columns: 30px 1fr; gap: 12px; line-height: 1.45; }
+.hero-flow li:not(:last-child)::before { content: ''; position: absolute; left: 14px; top: 32px; bottom: -12px; width: 2px; border-radius: 2px; background: linear-gradient(180deg, rgba(96, 165, 250, .7), rgba(255, 214, 10, .7)); }
+.flow-step { display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 50%; font-size: 12px; font-weight: 700; color: #fff; background: rgba(255, 255, 255, .12); border: 1px solid rgba(255, 255, 255, .3); }
+.flow-step.done { color: var(--ats-on-accent); background: var(--ats-accent); border-color: var(--ats-accent); }
+.hero-flow strong { display: block; font-size: 13px; color: #fff; }
+.hero-flow li span:not(.flow-step) { display: block; font-size: 12px; color: rgba(255, 255, 255, .74); }
+.notice { margin: 0 0 20px; padding: 10px 14px; border-radius: var(--ats-radius-sm); border: 1px solid var(--ats-warn); border-left-width: 4px; background: rgba(251, 191, 36, .08); }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.stat { display: grid; gap: 2px; padding: 16px 18px; border-radius: var(--ats-radius); border: 1px solid var(--ats-border); background: var(--ats-surface); color: inherit; text-decoration: none; transition: background .15s ease, transform .15s ease, border-color .15s ease; }
+.stat:hover { background: var(--ats-surface-hover); transform: translateY(-1px); border-color: var(--ats-run); }
+.stat:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
+.stat-value { font-size: 28px; font-weight: 700; line-height: 1.1; color: var(--ats-run); font-variant-numeric: tabular-nums; }
+.stat.warn .stat-value { color: var(--ats-warn); }
+.stat.ok .stat-value { color: var(--ats-ok); }
+.stat-label { font-size: 12px; color: var(--ats-muted); }
+.section-title, .feed-section h2 { margin: 0 0 12px; font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ats-muted); }
+.quick { margin-top: 28px; }
+.quick-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 900px) { .quick-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 560px) { .quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 360px) { .quick-grid { grid-template-columns: 1fr; } }
+.quick-card { display: grid; align-content: start; gap: 6px; text-align: left; min-height: 104px; padding: 16px; border-radius: var(--ats-radius); border: 1px solid var(--ats-border); color: var(--ats-text); background: var(--ats-surface); transition: background .15s ease, transform .15s ease, border-color .15s ease; }
+.quick-card:not(:disabled):hover { background: var(--ats-surface-hover); border-color: var(--ats-accent); transform: translateY(-2px); }
+.quick-card strong { font-size: 13px; font-weight: 600; }
+.quick-card > span:last-child { font-size: 12px; line-height: 1.5; color: var(--ats-muted); }
+.quick-icon { display: inline-grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; font-size: 15px; color: var(--ats-accent); background: rgba(255, 214, 10, .1); border: 1px solid rgba(255, 214, 10, .35); }
+body.vscode-light:not(.vscode-high-contrast) .quick-icon { color: var(--ats-navy); background: rgba(255, 214, 10, .5); border-color: rgba(15, 27, 46, .14); }
+.feed-section { margin-top: 32px; scroll-margin-top: 16px; }
+.feed-section.attention h2 { color: var(--ats-warn); }
+.feed-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.feed-item { display: grid; gap: 6px; padding: 14px 16px; border-radius: var(--ats-radius-sm); border: 1px solid var(--ats-border); border-left: 4px solid var(--ats-border); background: var(--ats-surface); transition: background .15s ease; }
+.feed-item:hover { background: var(--ats-surface-hover); }
+.feed-item.state-running, .feed-item.state-queued, .feed-item.state-paused { border-left-color: var(--ats-run); }
+.feed-item.state-failed, .feed-item.state-blocked { border-left-color: var(--ats-danger); }
+.feed-item.state-completed { border-left-color: var(--ats-ok); }
+/* Needing the user outranks the run state. */
+.feed-item.state-interrupted, .feed-item.needs { border-left-color: var(--ats-warn); }
 .feed-item.stale { opacity: .7; }
-.feed-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; }
-.feed-state { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.feed-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.feed-state { font-size: 11px; font-weight: 700; white-space: nowrap; padding: 2px 8px; border-radius: 999px; background: var(--ats-surface-hover); }
+.state-completed .feed-state { color: var(--ats-ok); }
+.state-failed .feed-state, .state-blocked .feed-state { color: var(--ats-danger); }
+.state-running .feed-state, .state-queued .feed-state, .state-paused .feed-state { color: var(--ats-run); }
+.state-interrupted .feed-state, .feed-item.needs .feed-state { color: var(--ats-warn); }
 .feed-title { font-weight: 600; overflow-wrap: anywhere; }
 .feed-meta { margin: 0; font-size: 12px; overflow-wrap: anywhere; }
 .feed-actions { display: flex; flex-wrap: wrap; gap: 6px; }
-.feed-actions button { min-height: 26px; padding: 3px 10px; }
-.feed-empty { margin: 0; }
-#feed-filter { margin-bottom: 8px; }
+.feed-actions button { min-height: 28px; padding: 3px 12px; border-radius: 999px; }
+.feed-empty { margin: 0; padding: 14px 16px; border-radius: var(--ats-radius-sm); border: 1px dashed var(--ats-border); }
+#feed-filter { margin: 0 0 10px; border-radius: 999px; padding: 8px 14px; }
 .project-strip { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 28px; }
-.project-chip { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); }
-.project-chip.warning { background: transparent; color: var(--vscode-editorWarning-foreground); border: 1px solid currentColor; }
-.more { margin-top: 28px; }
-.more > summary { cursor: pointer; color: var(--vscode-descriptionForeground); }
-@media (max-width: 420px) { main { padding: 16px 12px; } }
+.project-chip { font-size: 12px; padding: 3px 10px; border-radius: 999px; color: var(--ats-text); background: var(--ats-surface-hover); border: 1px solid var(--ats-border); }
+.project-chip.warning { background: transparent; color: var(--ats-warn); border-color: currentColor; }
+.more { margin-top: 32px; padding: 4px 20px 12px; border-radius: var(--ats-radius); border: 1px solid var(--ats-border); background: var(--ats-surface); }
+.more > summary { font-weight: 600; color: var(--ats-text); }
+footer { text-align: center; }
+footer a { color: var(--vscode-textLink-foreground); }
+@media (max-width: 760px) { .hero { grid-template-columns: 1fr; padding: 24px; gap: 22px; } .hero::before, .hero::after { display: none; } }
+@media (max-width: 640px) { .stats { gap: 8px; } .stat { padding: 12px; } .stat-value { font-size: 22px; } }
+@media (max-width: 420px) { main { padding: 16px 12px; } .stats { grid-template-columns: 1fr; } .hero { padding: 18px; } .launcher-box { padding-left: 12px; } .launcher-mark { display: none; } }
+/* High contrast: drop the brand palette and gradients, keep the theme's own colors and borders. */
+body.vscode-high-contrast { --ats-accent: var(--vscode-focusBorder); --ats-accent-strong: var(--vscode-focusBorder); --ats-on-accent: var(--vscode-button-foreground); --ats-blue: var(--vscode-contrastBorder); --ats-navy: var(--vscode-contrastBorder); --ats-ok: var(--vscode-testing-iconPassed); --ats-warn: var(--vscode-editorWarning-foreground); --ats-danger: var(--vscode-errorForeground); --ats-run: var(--vscode-progressBar-background); --ats-radius: 4px; --ats-radius-sm: 4px; --ats-shadow: none; background: var(--vscode-editor-background); --ats-bg: var(--vscode-editor-background); --ats-text: var(--vscode-editor-foreground); --ats-muted: var(--vscode-editor-foreground); --ats-border: var(--vscode-contrastBorder); --ats-surface: transparent; --ats-surface-hover: transparent; }
+body.vscode-high-contrast .hero, body.vscode-high-contrast-light .hero { background: transparent; color: inherit; border: 1px solid var(--vscode-contrastBorder); box-shadow: none; }
+body.vscode-high-contrast .hero *, body.vscode-high-contrast-light .hero * { color: inherit; }
+body.vscode-high-contrast .hero::before, body.vscode-high-contrast-light .hero::before, body.vscode-high-contrast .hero::after, body.vscode-high-contrast-light .hero::after { display: none; }
+body.vscode-high-contrast .launcher-box, body.vscode-high-contrast-light .launcher-box, body.vscode-high-contrast .hero-flow, body.vscode-high-contrast-light .hero-flow { background: transparent; border: 1px solid var(--vscode-contrastBorder); box-shadow: none; }
+body.vscode-high-contrast .hero .launcher textarea, body.vscode-high-contrast-light .hero .launcher textarea { color: var(--vscode-input-foreground); }
+body.vscode-high-contrast .hero button, body.vscode-high-contrast-light .hero button { background: transparent; border: 1px solid var(--vscode-contrastBorder); box-shadow: none; }
+body.vscode-high-contrast .flow-step.done, body.vscode-high-contrast-light .flow-step.done, body.vscode-high-contrast .hero-flow li::before, body.vscode-high-contrast-light .hero-flow li::before { background: var(--vscode-contrastBorder); }
+@media (forced-colors: active) { .hero, .hero-flow, .launcher-box, .stat, .quick-card, .feed-item { border: 1px solid CanvasText; background: Canvas; color: CanvasText; } .hero button { background: ButtonFace; color: ButtonText; border: 1px solid ButtonText; } }

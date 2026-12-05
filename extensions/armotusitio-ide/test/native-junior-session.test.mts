@@ -202,6 +202,62 @@ test('a reviewer that cannot run because of a usage limit says why instead of re
 	} finally { await s.cleanup(); }
 });
 
+/** A strict reviewer for "Codex + Claude": answers in order, or throws the given Harness code. */
+const strictReviewer = (answers: Array<string | Error>, asked: Array<{ reviewer: string; instruction: string }> = []): ChatRuntime['reviewWith'] => async (reviewer, instruction) => {
+	asked.push({ reviewer, instruction });
+	const answer = answers.shift() ?? '```harness-review\n{"findings":[],"score":9}\n```';
+	if (answer instanceof Error) { throw answer; }
+	return { provider: reviewer, status: 'passed', output: answer, sessionId: 'claude-session-1' };
+};
+
+test('Codex + Claude: Codex implements and corrects, only Claude reviews with the plan and the evidence, and every turn is recorded', async () => {
+	const asked: Array<{ reviewer: string; instruction: string }> = [];
+	let fallbackReviews = 0;
+	const s = await session([passing(), passing()], { reviewWith: strictReviewer([blockingReview('La suma ignora los descuentos')], asked), review: async () => { fallbackReviews++; return { provider: 'codex', status: 'passed', output: '' }; } });
+	try {
+		await s.chat.selectProvider('codex+claude');
+		await s.chat.send('Corregí la suma del carrito', 'act');
+		const snapshot = s.chat.snapshot();
+		assert.deepEqual({
+			providers: runs(s.chat).map(run => run.provider), reviewers: asked.map(item => item.reviewer), fallbackReviews, ok: !s.chat.busy,
+			turns: snapshot.collaboration!.turns.map(turn => [turn.role, turn.provider, turn.status])
+		}, {
+			providers: ['codex', 'codex'], reviewers: ['claude', 'claude'], fallbackReviews: 0, ok: true,
+			turns: [['implementer', 'codex', 'passed'], ['validation', 'harness', 'passed'], ['reviewer', 'claude', 'changes-requested'], ['corrector', 'codex', 'passed'], ['validation', 'harness', 'passed'], ['reviewer', 'claude', 'approved']]
+		});
+		assert.match(asked[0].instruction, /Acceptance criteria[\s\S]*Verification evidence[\s\S]*- test: passed/);
+		assert.match(snapshot.messages.find(message => message.role === 'notice')!.text, /Codex implementa y corrige; Claude revisa en solo lectura/);
+	} finally { await s.cleanup(); }
+});
+
+test('Codex + Claude: a missing Claude is named, never replaced; retrying runs only the review and repeats no write', async () => {
+	let fallbackReviews = 0;
+	const s = await session([passing()], { reviewWith: strictReviewer([Error('HARNESS_REVIEWER_QUOTA')]), review: async () => { fallbackReviews++; return { provider: 'codex', status: 'passed', output: '' }; } });
+	try {
+		await s.chat.selectProvider('codex+claude');
+		await s.chat.send('Corregí la suma del carrito', 'act');
+		const failed = s.chat.snapshot();
+		assert.deepEqual({ fallbackReviews, retryable: failed.collaboration!.reviewRetryable, tone: failed.messages.at(-1)!.tone }, { fallbackReviews: 0, retryable: true, tone: 'error' });
+		assert.match(failed.messages.at(-1)!.text, /Claude Code no se pudo hacer[\s\S]*agotó su cuota[\s\S]*No cambié a otro proveedor/);
+		await s.chat.retryReview();
+		const after = s.chat.snapshot();
+		assert.deepEqual({ implements: s.calls.filter(call => call.kind === 'implement').length, retryable: after.collaboration!.reviewRetryable, last: after.collaboration!.turns.at(-1)!.status }, { implements: 1, retryable: false, last: 'approved' });
+		// The mode and its ledger survive a restart: the stored conversation validates instead of being quarantined.
+		const reopened = await new ChatStore(s.directory).load('claude');
+		assert.deepEqual({ recovered: reopened.recovered, provider: reopened.conversation.provider, turns: reopened.conversation.collaboration?.turns.length }, { recovered: false, provider: 'codex', turns: after.collaboration!.turns.length });
+	} finally { await s.cleanup(); }
+});
+
+test('Codex + Claude: the same findings after a correction stop the rounds instead of looping', async () => {
+	const s = await session([passing(), passing(), passing()], { reviewWith: strictReviewer([blockingReview('A'), blockingReview('A'), blockingReview('A')]) });
+	try {
+		await s.chat.selectProvider('codex+claude');
+		await s.chat.send('Corregí la suma del carrito', 'act');
+		assert.deepEqual({ implements: s.calls.length, tone: s.chat.snapshot().messages.at(-1)!.tone }, { implements: 2, tone: 'error' });
+		assert.match(s.chat.snapshot().messages.at(-1)!.text, /los mismos 1 problemas/);
+	} finally { await s.cleanup(); }
+});
+
 test('a goal engine that fails to start says why and the request continues on the direct writer', async () => {
 	const s = await session([], { startGoal: async () => { throw Error('HARNESS_SOMETHING_BROKE'); } });
 	try {

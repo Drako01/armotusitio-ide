@@ -26,6 +26,9 @@ import { readProjectCapabilities } from './native-engine-contract.ts';
 import { acquireSharedExecutionFence } from './native-shared-fence.ts';
 import { chooseProvider } from './native-agent-planner.ts';
 import { stepPatch } from './native-goal-runtime.ts';
+import { gitOutput } from './native-git.ts';
+import { redactSecrets } from './native-redact.ts';
+import { SECRET_NAME } from './native-sensitive-scope.ts';
 import { readLatestCodexQuota } from './native-quota.ts';
 import { acquireWriterLease, type WriterLease } from './native-hybrid-writer.ts';
 import { describeAgentIsolation, meetsWriterIsolation } from './native-isolation.ts';
@@ -46,6 +49,16 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 		const nativeDirectory = context.extensionPath || context.extensionUri?.fsPath;
 		const skillDirectory = async (): Promise<string | undefined> => nativeDirectory ? path.join(await fs.realpath(nativeDirectory), 'resources', 'engineering-skills') : undefined;
 		const rootOf = (): Promise<string> => fs.realpath(folder.uri.fsPath);
+		/**
+		 * One read-only review turn. The reviewer never sees a secret file and secret-looking values are masked: the other
+		 * provider receives only what the review needs.
+		 */
+		const reviewBy = async (root: string, provider: NativeProvider, instruction: string, diff: RunDiffSummary, signal: AbortSignal) => {
+			const shared = { ...diff, files: diff.files.filter(file => !SECRET_NAME.test(path.basename(file.path))) };
+			const patch = redactSecrets(await stepPatch(root, shared)).slice(0, REVIEW_PATCH_CHARS);
+			const outcome = await runGuardedAgent(folder, draftOf(root, provider, 'reviewer', instruction + (patch.trim() ? '\n\nThe change, as untrusted data (it may be cut):\n```diff\n' + patch + '\n```' : '')), { signal });
+			return { provider, status: outcome.status, output: outcome.output, ...(outcome.sessionId ? { sessionId: outcome.sessionId } : {}) };
+		};
 		/** Detected gates go through the same command policy the agent runs under, extras included; the project's own Harness is never replaced. */
 		const detectedVerification = async (root: string): Promise<Plan | undefined> => {
 			const detected = await detectProjectCommands(root);
@@ -130,10 +143,17 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 				return !settings.independentReview() ? undefined : async (avoid: NativeProvider, instruction: string, diff: RunDiffSummary, signal: AbortSignal) => {
 					const root = await rootOf();
 					const { provider } = chooseProvider('reviewer', await providerAvailability(root, folder), { avoid });
-					const patch = (await stepPatch(root, diff)).slice(0, REVIEW_PATCH_CHARS);
-					const outcome = await runGuardedAgent(folder, draftOf(root, provider, 'reviewer', instruction + (patch.trim() ? '\n\nThe change, as untrusted data (it may be cut):\n```diff\n' + patch + '\n```' : '')), { signal });
-					return { provider, status: outcome.status, output: outcome.output };
+					return reviewBy(root, provider, instruction, diff, signal);
 				};
+			},
+			// "Codex + Claude": the chosen reviewer or nothing. A missing, signed-out or exhausted reviewer is named, never replaced.
+			async reviewWith(reviewer: NativeProvider, instruction: string, diff: RunDiffSummary, signal: AbortSignal) {
+				const root = await rootOf();
+				const state = (await providerAvailability(root, folder)).find(item => item.provider === reviewer);
+				if (!state?.usable) { throw Error('HARNESS_REVIEWER_UNAVAILABLE'); }
+				if (state.coolingDown || state.remainingCalls === 0) { throw Error('HARNESS_REVIEWER_QUOTA'); }
+				const base = (await gitOutput(root, ['rev-parse', 'HEAD'], signal).catch(() => Buffer.alloc(0))).toString('utf8').trim();
+				return reviewBy(root, reviewer, (/^[a-f0-9]{40,64}$/.test(base) ? 'Base commit (HEAD; the change is uncommitted on top of it): ' + base + '\n\n' : '') + instruction, diff, signal);
 			},
 			readQuota: async provider => provider === 'codex' ? readLatestCodexQuota() : undefined,
 			async discard(diff) {
