@@ -29,6 +29,20 @@ test('a lock whose pid is alive but whose heartbeat stopped (a reused pid, an ol
 	});
 });
 
+test('a lock still being written (created, record not yet in it) is never taken over; one left empty by a crash is', async () => {
+	await withFolder(async folder => {
+		const writing = path.join(folder, 'writing.lock');
+		await fs.writeFile(writing, '');
+		const busy = await withFileLock(writing, async () => 'ran', { waitMs: 100 }).catch((error: Error) => error.message);
+		const crashed = path.join(folder, 'crashed.lock');
+		await fs.writeFile(crashed, '');
+		const old = new Date(Date.now() - 10_000);
+		await fs.utimes(crashed, old, old);
+		const ran = await withFileLock(crashed, async () => 'ran', { waitMs: 200 });
+		assert.deepStrictEqual({ busy, ran, kept: await fs.readFile(writing, 'utf8') }, { busy: 'HARNESS_CHAT_STATE_BUSY', ran: 'ran', kept: '' });
+	});
+});
+
 test('a durable write replaces the whole file, leaves no temporary file and refuses an oversized record', async () => {
 	await withFolder(async folder => {
 		const file = path.join(folder, 'state.json');

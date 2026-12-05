@@ -86,3 +86,28 @@ test('nonzero or denied command stops prompt dispatch; approvals never cross pro
 	await assert.rejects(bridge.beforePrompt(root, t), /HOOK_FAILED/);
 	await bridge.beforePrompt(root + '-other-project', t);
 }));
+
+test('SessionStart runs once before the first prompt, Stop after each turn; a declined Stop only skips it', async () => fixture(async (root, write) => {
+	await write({
+		hooks: {
+			SessionStart: [{ matcher: 'startup', hooks: [{ type: 'command', command: 'node start.js' }] }],
+			Stop: [{ hooks: [{ type: 'command', command: 'node stop.js' }] }],
+			UserPromptSubmit: [{ hooks: [{ type: 'command', command: 'node prompt.js' }] }],
+			// Another SessionStart moment (resume) is a different event the IDE does not run.
+			PostToolUse: [{ matcher: 'Edit', hooks: [{ type: 'command', command: 'node fmt.js' }] }]
+		}
+	});
+	const calls: string[] = [];
+	let approve = true;
+	const bridge = new ClaudeIntegrationBridge({ valid: () => true, confirm: async () => approve, run: async (_project, _command, args) => { calls.push(args[0]); return 'exit 0 · 0 s'; } });
+	const items = await discoverClaudeIntegrations(root);
+	const byEvent = Object.fromEntries(items.map(item => [item.event, item]));
+	for (const event of ['SessionStart', 'Stop', 'UserPromptSubmit']) { assert.match(await bridge.command(root, ['habilitar', byEvent[event].id], t), /Hook habilitado para/); }
+	assert.match(await bridge.command(root, ['habilitar', byEvent.PostToolUse.id], t), /No compatible/);
+	await bridge.beforePrompt(root, t);
+	await bridge.afterTurn(root, t);
+	await bridge.beforePrompt(root, t);
+	approve = false;
+	await bridge.afterTurn(root, t);
+	assert.deepEqual(calls, ['start.js', 'prompt.js', 'stop.js', 'prompt.js']);
+}));

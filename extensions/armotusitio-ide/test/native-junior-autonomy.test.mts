@@ -5,7 +5,7 @@
 /* Pure contracts of the one-prompt flow: intent routing, failure classification, evidence and honest delivery states. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { routeTask } from '../src/native-task-router.ts';
+import { parseRouteDecision, scopeOverrun, withoutRouteBlock } from '../src/native-task-router.ts';
 import { classifyGateFailure, failureSignature, gateKind, outputTail, REPAIRABLE, validEvidence, type EvidenceEntry } from '../src/native-task-evidence.ts';
 import { classifyRun, validRunOutcome } from '../src/native-run-outcome.ts';
 import { evaluateDefinitionOfDone, proposeDefinitionOfDone } from '../src/native-dod.ts';
@@ -14,46 +14,43 @@ import type { AgentOutcome } from '../src/native-agent-execution.ts';
 const agent = (status: AgentOutcome['status']): AgentOutcome => ({ status, exitCode: status === 'passed' ? 0 : 1, durationMs: 1, output: 'Informe', truncated: false });
 const diff = (count: number) => ({ available: true, files: Array.from({ length: count }, (_, index) => ({ path: 'f' + index, change: 'modified' as const, preexisting: false })), count });
 
-test('J-20/J-04/J-01: the router keeps trivial edits direct and sends compound goals to the goal engine', () => {
-	const route = (text: string, mode: 'ask' | 'act' = 'act') => routeTask(text, mode).route;
+test('the assistant decides the route: only a valid harness-route block counts, and its prose never runs', () => {
+	const route = (answer: string) => parseRouteDecision(answer);
+	const block = (value: string) => 'Entendido.\n\n```harness-route\n' + value + '\n```';
 	assert.deepEqual({
-		trivial: route('Renombr\u00e1 la variable total a subtotal en src/cart.ts'),
-		fix: route('Correg\u00ed el foco del modal'),
-		singleSignal: route('Agreg\u00e1 un bot\u00f3n de login al header'),
-		crud: route('Creame una aplicaci\u00f3n para gestionar clientes, con login, roles, base de datos, dashboard moderno y pruebas. Instal\u00e1 lo necesario y dej\u00e1 todo funcionando.'),
-		fullStack: route('Hac\u00e9 una API en Go con su frontend en Next.js para reservas'),
-		list: route('Implement\u00e1:\n1. modelo de usuarios\n2. endpoint de alta\n3. pantalla de alta')
-	}, { trivial: 'simple-edit', fix: 'simple-edit', singleSignal: 'simple-edit', crud: 'compound-goal', fullStack: 'compound-goal', list: 'compound-goal' });
+		edit: route(block('{"route":"edit","summary":"Renombrar total","files":["./src\\\\cart.ts","src/ui/"]}')),
+		goal: route(block('{"route":"goal","summary":"App de clientes"}')),
+		answer: route(block('{"route":"answer","summary":"Pregunta"}'))?.route,
+		// The last valid block wins; an invalid route, a missing summary or broken JSON is no decision at all.
+		last: route(block('{"route":"answer","summary":"a"}') + '\n' + block('{"route":"edit","summary":"b"}'))?.route,
+		unknown: route(block('{"route":"deploy","summary":"x"}')),
+		noSummary: route(block('{"route":"edit"}')),
+		broken: route(block('{"route":"edit",')),
+		prose: route('route: edit')
+	}, {
+		edit: { route: 'edit', reasons: ['Renombrar total'], files: ['src/cart.ts', 'src/ui/'] },
+		goal: { route: 'goal', reasons: ['App de clientes'] },
+		answer: 'answer', last: 'edit', unknown: undefined, noSummary: undefined, broken: undefined, prose: undefined
+	});
+	assert.equal(withoutRouteBlock(block('{"route":"answer","summary":"a"}')), 'Entendido.');
 });
 
-test('the router never sends Ask to a writer, answers one-line questions read-only and runs every instruction in Act', () => {
-	const route = (text: string, mode: 'ask' | 'act' = 'act') => routeTask(text, mode).route;
+test('a direct edit is held when it changes files it did not announce or delicate ones; secrets always count', () => {
 	assert.deepEqual({
-		ask: route('Creame una app con login y base de datos', 'ask'),
-		question: route('\u00bfQu\u00e9 hace la funci\u00f3n total?'),
-		english: route('Why does the build fail?'),
-		canYou: route('\u00bfPod\u00e9s agregar validaci\u00f3n al formulario?'),
-		imperative: route('Agreg\u00e1 validaci\u00f3n al formulario?'),
-		// Risky words do not stop an instruction: the permission broker and the command policy act on the action itself.
-		deploy: route('Deploy\u00e1 la app a producci\u00f3n'),
-		forbidden: route('Cre\u00e1 la rama y commite\u00e1. No autorizo compras, despliegues productivos ni publicaci\u00f3n comercial.'),
-		analyze: route('Analiz\u00e1 el repositorio e implement\u00e1 lo pendiente del ROADMAP'),
-		multiLine: route('\u00bfSegu\u00eds?\nContinu\u00e1 con la siguiente tarea del ROADMAP'),
-		afterLink: route('https://example.test/panel?view=backlog Necesito que crees un sprint nuevo y pases las cards pendientes?'),
-		secondSentence: route('El proyecto cambio de nombre en GitHub. Podes asociarlo?'),
-		myQuestion: route('Todo el codigo esta implementado? Puedo mergear el PR?')
-	}, { ask: 'question', question: 'question', english: 'question', canYou: 'simple-edit', imperative: 'simple-edit', deploy: 'simple-edit', forbidden: 'simple-edit', analyze: 'simple-edit', multiLine: 'simple-edit', afterLink: 'simple-edit', secondSentence: 'simple-edit', myQuestion: 'question' });
-});
-
-test('a pasted CI or test failure report is a fix request for the direct writer, not a compound goal', () => {
-	const route = (text: string) => routeTask(text, 'act');
-	const ciLog = 'Job 138736623646 failed because database migration tests exercised invalid operations.\n\nKey failures include:\n\n- `benefits_check` rejected invalid combinations.\n- Test roles lacked mutation permissions.\n- Rollback migrations raised an exception.';
-	assert.deepEqual({
-		ciLog: route(ciLog),
-		dashboardTest: route('Job 1 failed because one backoffice critical test failed: dashboard payloads are preserved').route,
-		trace: route('Traceback (most recent call last):\n  File "a.py", line 1\n- uno\n- dos\n- tres').route,
-		newApp: route('Los tests fallaron: armame una aplicaci\u00f3n nueva desde cero con login y base de datos').route
-	}, { ciLog: { route: 'simple-edit', reasons: ['failure-report'] }, dashboardTest: 'simple-edit', trace: 'simple-edit', newApp: 'compound-goal' });
+		inside: scopeOverrun(['src/cart.ts', 'src/ui/'], ['src/cart.ts', 'src/ui/button.tsx']),
+		outside: scopeOverrun(['src/cart.ts'], ['src/cart.ts', 'src/other.ts']),
+		noScope: scopeOverrun([], ['src/any.ts', 'db/migrations/001.sql']),
+		announcedMigration: scopeOverrun(['db/migrations/'], ['db/migrations/002.sql']),
+		announcedSecret: scopeOverrun(['.env'], ['.env', 'config/.env.local']),
+		ci: scopeOverrun(['src/*'], ['.github/workflows/release.yml', 'src/a.ts'])
+	}, {
+		inside: { outside: [], delicate: [] },
+		outside: { outside: ['src/other.ts'], delicate: [] },
+		noScope: { outside: [], delicate: ['db/migrations/001.sql'] },
+		announcedMigration: { outside: [], delicate: [] },
+		announcedSecret: { outside: [], delicate: ['.env', 'config/.env.local'] },
+		ci: { outside: [], delicate: ['.github/workflows/release.yml'] }
+	});
 });
 
 test('J-05/J-14/J-16: failures are classified from observed output; environment causes are never "repaired" as code', () => {

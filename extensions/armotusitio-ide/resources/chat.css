@@ -124,6 +124,9 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .log:focus-v
 .message.user .bubble { max-width: min(680px, 90%); padding: 10px 14px; border-radius: var(--chat-radius-large) var(--chat-radius-large) 2px var(--chat-radius-large); white-space: pre-wrap; overflow-wrap: anywhere; background: var(--vscode-textBlockQuote-background, var(--chat-raised)); border: 1px solid var(--chat-border); }
 .message.notice { padding: 8px 12px; border-left: 3px solid var(--chat-accent); border-radius: var(--chat-radius); background: var(--chat-raised); }
 .message.notice.error, .message.run.error { border-left-color: var(--chat-error); }
+.message.notice.routine { padding: 2px 12px; border-left-color: var(--chat-border, var(--chat-accent)); background: transparent; color: var(--vscode-descriptionForeground); }
+.message.notice.routine > summary { cursor: pointer; font-size: .92em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.message.notice.routine[open] > summary { white-space: normal; }
 .message.run { padding: 12px 14px; border: 1px solid var(--chat-border); border-left: 3px solid var(--chat-ok); border-radius: var(--chat-radius-large); background: var(--chat-raised); }
 .link-button { padding: 0; min-width: 24px; min-height: 24px; color: var(--vscode-textLink-foreground); background: transparent; }
 .link-button:hover { background: transparent !important; text-decoration: underline; }

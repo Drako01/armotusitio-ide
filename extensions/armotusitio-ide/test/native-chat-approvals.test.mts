@@ -11,6 +11,7 @@ import { ChatStore } from '../src/native-chat.ts';
 import { HarnessChatSession, type ChatRuntime, type ChatSnapshot } from '../src/native-chat-session.ts';
 import { APPROVAL_TIMEOUT_MS, type ApprovalDraft } from '../src/native-approval.ts';
 import type { ApprovalAnswer } from '../src/native-permissions-types.ts';
+import { routeBlock } from './route-fixture.mts';
 
 const t = (text: string, ...args: string[]) => text.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]);
 const CARD: ApprovalDraft = { kind: 'run', title: 'Run', detail: ['command: pnpm test', 'cwd: .'], rule: 'run:pnpm test' };
@@ -24,7 +25,7 @@ async function actingSession(options: { remember?: (rule: string) => Promise<voi
 	const gate = new Promise<void>(resolve => { release = resolve; });
 	const runtime: ChatRuntime = {
 		async context() { return { root: '/repo', writer: true, skills: [], guides: [] }; },
-		async converse() { throw Error('unused'); },
+		async converse(_provider, instruction) { if (!instruction.includes('`harness-route')) { throw Error('unused'); } return { status: 'passed', exitCode: 0, durationMs: 1, output: routeBlock('edit'), truncated: false }; },
 		rememberApproval: options.remember ?? (async rule => { remembered.push(rule); }),
 		async implement(_request, hooks) {
 			hooks.started(() => undefined);
@@ -161,7 +162,7 @@ test('"this task" lasts until the run ends and "this session" until the IDE clos
 	const resolving: Promise<void>[] = [];
 	const runtime: ChatRuntime = {
 		async context() { return { root: '/repo', writer: true, skills: [], guides: [] }; },
-		async converse() { throw Error('unused'); },
+		async converse(_provider, instruction) { if (!instruction.includes('`harness-route')) { throw Error('unused'); } return { status: 'passed', exitCode: 0, durationMs: 1, output: routeBlock('edit'), truncated: false }; },
 		rememberApproval: async () => undefined,
 		async implement(_request, hooks) {
 			hooks.started(() => undefined);

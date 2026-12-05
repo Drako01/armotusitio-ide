@@ -94,7 +94,7 @@ function feedUi(ide: HostData) {
 		strip.hidden = !projects.length;
 		for (const project of projects) { strip.append(el('span', 'project-chip' + (project.warning ? ' warning' : ''), project.name)); }
 	}
-	/** Alice's request box: it hands the text to Alice and holds no conversation. The project is asked only when there is a choice. */
+	/** Lola's request box: it hands the text to Lola and holds no conversation. The project is asked only when there is a choice. */
 	function renderLauncher() {
 		const holder = document.getElementById('ask-project')!;
 		const current = holder.querySelector('select')?.value;

@@ -1656,8 +1656,16 @@
 }
 
 .monaco-workbench .part.editor > .content .gettingStartedContainer .armotusitio-family-core img {
-	width: 44px;
-	height: 44px;
+	width: 36px;
+	height: 36px;
+}
+
+/* The product name wraps inside the circle ("ArmotuSitio" / "IDE") instead of running into its rounded edge. */
+.monaco-workbench .part.editor > .content .gettingStartedContainer .armotusitio-family-core span {
+	max-width: 72px;
+	line-height: 1.15;
+	text-align: center;
+	overflow-wrap: anywhere;
 }
 
 .monaco-workbench .part.editor > .content .gettingStartedContainer .armotusitio-family-slot {
@@ -1770,6 +1778,16 @@
 .monaco-workbench .part.editor > .content .gettingStartedContainer.width-constrained .armotusitio-family-core {
 	height: 76px;
 	box-shadow: none;
+	font-size: 10px;
+}
+
+.monaco-workbench .part.editor > .content .gettingStartedContainer.width-constrained .armotusitio-family-core img {
+	width: 28px;
+	height: 28px;
+}
+
+.monaco-workbench .part.editor > .content .gettingStartedContainer.width-constrained .armotusitio-family-core span {
+	max-width: 60px;
 }
 
 @media (prefers-reduced-motion: reduce) {

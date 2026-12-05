@@ -2,7 +2,7 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-/* Shared fixture for browser probes of the shipped Chat Harness webview: the real CSS and renderer in Chromium. */
+/* Shared fixture for browser probes of the shipped Lola webview: the real CSS and renderer in Chromium. */
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');

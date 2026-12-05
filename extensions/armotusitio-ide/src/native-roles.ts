@@ -18,7 +18,7 @@ const strings = (value: unknown, max = 50): string[] | undefined =>
 const id = (value: unknown): value is string => typeof value === 'string' && /^[\w.-]{1,40}$/.test(value);
 
 /** The last valid ```harness-<role>``` JSON block of an answer. */
-function block(answer: string, name: string): Record<string, unknown> | undefined {
+export function harnessBlock(answer: string, name: string): Record<string, unknown> | undefined {
 	let found: Record<string, unknown> | undefined;
 	for (const match of answer.matchAll(new RegExp('```harness-' + name + '[ \\t]*\\r?\\n([\\s\\S]*?)\\r?\\n```', 'g'))) {
 		try { const value = JSON.parse(match[1]); if (value && typeof value === 'object' && !Array.isArray(value)) { found = value; } } catch { /* Invalid blocks are ignored. */ }
@@ -27,7 +27,7 @@ function block(answer: string, name: string): Record<string, unknown> | undefine
 }
 
 export function parseSpec(answer: string): Spec | undefined {
-	const value = block(answer, 'spec');
+	const value = harnessBlock(answer, 'spec');
 	if (!value || !['question', 'small', 'goal'].includes(value.size as string) || !Array.isArray(value.criteria)) { return undefined; }
 	const criteria = value.criteria.filter((item): item is Criterion => !!item && id(item.id) && typeof item.then === 'string' && item.then.length <= 2000).slice(0, 30);
 	const [assumptions, risks, questions, impact] = [value.assumptions ?? [], value.risks ?? [], value.questions ?? [], value.impact ?? []].map(item => strings(item));
@@ -37,7 +37,7 @@ export function parseSpec(answer: string): Spec | undefined {
 
 /** Tasks form a DAG whose dependencies exist; a file has one owning task, so parallel writers never collide. */
 export function parseDesign(answer: string): Design | undefined {
-	const value = block(answer, 'design');
+	const value = harnessBlock(answer, 'design');
 	if (!value || !Array.isArray(value.tasks) || !value.tasks.length || value.tasks.length > 20) { return undefined; }
 	const tasks: DesignTask[] = [];
 	for (const item of value.tasks) {
@@ -66,7 +66,7 @@ export function taskWaves(tasks: readonly DesignTask[]): DesignTask[][] | undefi
 }
 
 export function parseReview(answer: string): Review | undefined {
-	const value = block(answer, 'review');
+	const value = harnessBlock(answer, 'review');
 	if (!value || !Array.isArray(value.findings) || typeof value.score !== 'number' || value.score < 0 || value.score > 10) { return undefined; }
 	const findings = value.findings.filter((item): item is Finding => !!item && ['blocking', 'suggestion'].includes(item.severity) && typeof item.text === 'string').slice(0, 50)
 		.map(item => ({ severity: item.severity, text: item.text.slice(0, 2000), ...(typeof item.file === 'string' ? { file: item.file } : {}) }));
@@ -74,7 +74,7 @@ export function parseReview(answer: string): Review | undefined {
 }
 
 export function parseVerification(answer: string): Verification | undefined {
-	const value = block(answer, 'verification');
+	const value = harnessBlock(answer, 'verification');
 	if (!value || !Array.isArray(value.criteria)) { return undefined; }
 	return { criteria: value.criteria.filter(item => item && id(item.id) && typeof item.passed === 'boolean').map(item => ({ id: item.id, passed: item.passed, ...(typeof item.test === 'string' ? { test: item.test } : {}) })) };
 }

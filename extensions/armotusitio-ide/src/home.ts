@@ -77,26 +77,26 @@ export function registerHome(vscode: VsCode, context: any, controller: any, proj
 <header class="hero">
 <div class="hero-main">
 <div class="hero-brand"><img src="${uri('logo.png')}" alt="" width="44" height="44"><div><p class="eyebrow">ArmotuSitio IDE</p><h1>${t('\u00bfQu\u00e9 construimos hoy?')}</h1></div></div>
-<p class="hero-lead">${t('Contale a Alice qu\u00e9 necesit\u00e1s. Te propone un plan, vos lo aprob\u00e1s y las pruebas del proyecto confirman el resultado.')}</p>
-<form id="ask" class="launcher" aria-label="${t('Pedido para Alice')}">
+<p class="hero-lead">${t('Contale a Lola qu\u00e9 necesit\u00e1s. Te propone un plan, vos lo aprob\u00e1s y las pruebas del proyecto confirman el resultado.')}</p>
+<form id="ask" class="launcher" aria-label="${t('Pedido para Lola')}">
 <div id="ask-project" class="launcher-project" data-label="${t('Proyecto del pedido')}" hidden></div>
 <div class="launcher-box"><svg class="launcher-mark" aria-hidden="true" width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.75 13.75 8 2.25l5.25 11.5"/><path d="M4.9 9.25h1.75M9.35 9.25h1.75"/><circle cx="8" cy="9.25" r="1.35"/></svg>
-<textarea id="ask-text" rows="2" aria-label="${t('\u00bfQu\u00e9 quer\u00e9s que haga Alice?')}" aria-describedby="ask-keys" placeholder="${t('Por ejemplo: agreg\u00e1 validaci\u00f3n al formulario de contacto')}"></textarea>
-<button id="ask-send" class="launcher-send" type="submit" title="${t('Enviar a Alice')}" aria-label="${t('Enviar a Alice')}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path fill="currentColor" d="M1.7 2.1a.6.6 0 0 1 .7-.1l11.5 5.5a.6.6 0 0 1 0 1.1L2.4 14a.6.6 0 0 1-.8-.7L3 8.6h5.3a.6.6 0 0 0 0-1.2H3L1.6 2.7a.6.6 0 0 1 .1-.6Z"/></svg></button></div>
+<textarea id="ask-text" rows="2" aria-label="${t('\u00bfQu\u00e9 quer\u00e9s que haga Lola?')}" aria-describedby="ask-keys" placeholder="${t('Por ejemplo: agreg\u00e1 validaci\u00f3n al formulario de contacto')}"></textarea>
+<button id="ask-send" class="launcher-send" type="submit" title="${t('Enviar a Lola')}" aria-label="${t('Enviar a Lola')}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path fill="currentColor" d="M1.7 2.1a.6.6 0 0 1 .7-.1l11.5 5.5a.6.6 0 0 1 0 1.1L2.4 14a.6.6 0 0 1-.8-.7L3 8.6h5.3a.6.6 0 0 0 0-1.2H3L1.6 2.7a.6.6 0 0 1 .1-.6Z"/></svg></button></div>
 <div class="suggestions" role="group" aria-label="${t('Ideas para empezar')}">
 <button type="button" class="suggestion" data-prompt="${t('Encontr\u00e1 y correg\u00ed el error que ')}">${t('Corregir un error')}</button>
 <button type="button" class="suggestion" data-prompt="${t('Agreg\u00e1 una funci\u00f3n para ')}">${t('Agregar una funci\u00f3n')}</button>
 <button type="button" class="suggestion" data-prompt="${t('Escrib\u00ed pruebas para ')}">${t('Escribir pruebas')}</button>
 <button type="button" class="suggestion" data-prompt="${t('Explicame c\u00f3mo est\u00e1 organizado este proyecto.')}">${t('Entender el proyecto')}</button>
 </div>
-<p id="ask-keys" class="launcher-keys"><kbd>Enter</kbd> ${t('env\u00eda')} \u00b7 <kbd>Shift</kbd>+<kbd>Enter</kbd> ${t('nueva l\u00ednea')} \u00b7 ${t('Alice se abre al costado, junto a tu c\u00f3digo.')}</p>
-<p id="ask-empty" class="launcher-empty" hidden>${t('Abr\u00ed un proyecto para pedirle algo a Alice.')} <button type="button" class="ghost" data-action="open">${t('Abrir un proyecto')}</button></p>
-<p id="ask-status" class="launcher-status" role="status" data-sent="${t('Listo: Alice recibi\u00f3 tu pedido.')}"></p>
+<p id="ask-keys" class="launcher-keys"><kbd>Enter</kbd> ${t('env\u00eda')} \u00b7 <kbd>Shift</kbd>+<kbd>Enter</kbd> ${t('nueva l\u00ednea')} \u00b7 ${t('Lola se abre al costado, junto a tu c\u00f3digo.')}</p>
+<p id="ask-empty" class="launcher-empty" hidden>${t('Abr\u00ed un proyecto para pedirle algo a Lola.')} <button type="button" class="ghost" data-action="open">${t('Abrir un proyecto')}</button></p>
+<p id="ask-status" class="launcher-status" role="status" data-sent="${t('Listo: Lola recibi\u00f3 tu pedido.')}"></p>
 </form>
-<button type="button" class="link-button" data-action="alice">${t('Abrir Alice sin un pedido')}</button>
+<button type="button" class="link-button" data-action="alice">${t('Abrir Lola sin un pedido')}</button>
 </div>
 <aside class="hero-flow" aria-labelledby="flow-title">
-<h2 id="flow-title">${t('C\u00f3mo trabaja Alice')}</h2>
+<h2 id="flow-title">${t('C\u00f3mo trabaja Lola')}</h2>
 <ol>
 <li><span class="flow-step" aria-hidden="true">1</span><div><strong>${t('Ped\u00eds')}</strong><span>${t('Con tus palabras, como a una colega.')}</span></div></li>
 <li><span class="flow-step" aria-hidden="true">2</span><div><strong>${t('Planifica')}</strong><span>${t('Propone los pasos y c\u00f3mo se va a verificar.')}</span></div></li>
@@ -155,7 +155,7 @@ export function registerHome(vscode: VsCode, context: any, controller: any, proj
 		const disposables: any[] = [];
 		disposables.push(current.webview.onDidReceiveMessage(async (message: any) => {
 			if (!message || typeof message.action !== 'string') { return; }
-			// Requests and feed actions go through Alice: one circuit, one validation, idempotent actions. Inicio has no conversation of its own.
+			// Requests and feed actions go through Lola: one circuit, one validation, idempotent actions. Inicio has no conversation of its own.
 			if (message.action === 'ask' && typeof message.text === 'string' && typeof message.folder === 'string') { await chat?.ask(message.folder, message.text); return; }
 			if (message.action === 'act' && typeof message.id === 'string' && typeof message.command === 'string') {
 				if (await chat?.act(message.id, message.command)) { return; }

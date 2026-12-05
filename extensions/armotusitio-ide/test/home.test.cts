@@ -44,12 +44,12 @@ test('home routes only declared project actions and fixed commands', async () =>
 	assert.deepEqual(h.calls, [['file:///repo', 'check'], 'atsIde.github', 'atsIde.alice']);
 });
 
-test('Inicio hands a request to Alice and keeps no conversation of its own', async () => {
+test('Inicio hands a request to Lola and keeps no conversation of its own', async () => {
 	const asked = [];
 	const h = harness({ chat: { ask: async (folder, text) => { asked.push([folder, text]); }, act: async () => false } });
 	await h.receive({ action: 'ask', folder: 'file:///repo', text: 'Agregá pruebas' });
 	await h.receive({ action: 'ask', folder: 'file:///repo', text: 42 });
-	assert.deepEqual({ asked, renamed: !/Chat Harness/.test(h.panel.webview.html) && /Alice/.test(h.panel.webview.html) }, { asked: [['file:///repo', 'Agregá pruebas']], renamed: true });
+	assert.deepEqual({ asked, renamed: !/Chat Harness/.test(h.panel.webview.html) && /Lola/.test(h.panel.webview.html) }, { asked: [['file:///repo', 'Agregá pruebas']], renamed: true });
 });
 
 test('provider selector routes only an existing project URI to the fixed command', async () => {

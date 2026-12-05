@@ -11,6 +11,7 @@ import { ChatStore, type ChatProjectContext } from '../src/native-chat.ts';
 import { HarnessChatSession, type ChatRuntime, type ChatSnapshot } from '../src/native-chat-session.ts';
 import type { AgentOutcome } from '../src/native-agent-execution.ts';
 import type { RunDiffSummary } from '../src/native-run-diff.ts';
+import { decided } from './route-fixture.mts';
 
 const t = (text: string, ...args: string[]) => text.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]);
 const outcome = (output: string, status: AgentOutcome['status'] = 'passed'): AgentOutcome => ({ status, exitCode: status === 'passed' ? 0 : 1, durationMs: 5, output, truncated: false });
@@ -24,8 +25,10 @@ function scripted(replies: Array<string | AgentOutcome>, context: Partial<ChatPr
 	const runtime: ChatRuntime = {
 		async context() { return { root: '/repo', writer, skills: [], guides: [], verification: { revision: 'b'.repeat(64), gates: [{ id: 'unit', command: 'npm test' }] }, ...context }; },
 		async converse(provider, instruction, hooks) {
-			calls.push({ kind: 'converse', provider, instruction });
 			hooks.started(() => undefined); hooks.progress(4096);
+			// An Act decision turn decides "edit" unless the script holds its own decision next.
+			if (instruction.includes('```harness-route') && !(typeof replies[0] === 'string' && replies[0].includes('```harness-route'))) { return outcome(decided('Entendido.', instruction)); }
+			calls.push({ kind: 'converse', provider, instruction });
 			const next = replies.shift() ?? 'ok';
 			return typeof next === 'string' ? outcome(next) : next;
 		},

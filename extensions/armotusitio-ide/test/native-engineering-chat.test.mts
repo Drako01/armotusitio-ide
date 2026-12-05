@@ -17,6 +17,7 @@ import { runSessionCommand, type SessionCommandDeps } from '../src/native-chat-c
 import { ENGINEERING_SKILL_NAMES, engineeringContext, listEngineeringSkills, readEngineeringSkill } from '../src/native-engineering-skills.ts';
 import type { AgentOutcome } from '../src/native-agent-execution.ts';
 import type { NativeProvider } from '../src/native-providers.ts';
+import { routeBlock } from './route-fixture.mts';
 
 const shipped = path.resolve(import.meta.dirname, '../resources/engineering-skills');
 const t = (text: string, ...args: string[]) => text.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)]);
@@ -46,9 +47,11 @@ async function session(root: string, storage: string, provider: NativeProvider, 
 		async skills(input) { selected++; return engineeringContext(root, shipped, input); },
 		async transport() { return { native, lastInputRef }; },
 		async converse(current, instruction, hooks, _signal, transport) {
-			calls.push({ kind: 'converse', provider: current, instruction, transport });
 			hooks.started(() => undefined);
 			lastInputRef = transport?.inputRef;
+			// The Act decision turn is not a recorded work call; it decides an edit.
+			if (instruction.includes('```harness-route')) { return { ...passed(), output: routeBlock('edit') }; }
+			calls.push({ kind: 'converse', provider: current, instruction, transport });
 			return passed();
 		},
 		async implement(request, hooks) {

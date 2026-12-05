@@ -114,7 +114,7 @@ type GettingStartedStartEntryContent = BuiltinGettingStartedStartEntry[];
 export const startEntries: GettingStartedStartEntryContent = [
 	{
 		id: 'armotusitio.openChatHarness',
-		title: localize('gettingStarted.armotusitioAlice.title', "Alice"),
+		title: localize('gettingStarted.armotusitioAlice.title', "Lola"),
 		description: localize('gettingStarted.armotusitioChatHarness.description', "Chat with the AI, plan and run changes with approval"),
 		icon: Codicon.commentDiscussion,
 		when: 'config.atsHarness.enabled',

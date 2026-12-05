@@ -79,6 +79,7 @@ export function chatCommands(t: CommandTranslator): ChatCommand[] {
 		{ name: 'modo', usage: '[actuar|preguntar]', description: t('Muestra o cambia el modo del chat.'), session: true },
 		{ name: 'deshacer', description: t('Descarta los cambios de la \u00faltima ejecuci\u00f3n.'), session: true },
 		{ name: 'checkpoints', usage: '[restaurar ID]', description: t('Lista los checkpoints granulares que dejaron las herramientas del agente (por turno y herramienta); "restaurar ID" vuelve esos archivos a su estado anterior solo si nadie los edit\u00f3 despu\u00e9s.'), session: true },
+		{ name: 'objetivo', usage: 'PEDIDO', description: t('Manda el pedido directo al modo por etapas (an\u00e1lisis, dise\u00f1o, implementaci\u00f3n, revisi\u00f3n y verificaci\u00f3n), sin que la IA decida el camino. Primero aprob\u00e1s la carta con el alcance y el presupuesto.'), session: true },
 		{ name: 'objetivos', usage: '[pausar|detener ID]', description: t('Muestra los objetivos aut\u00f3nomos en curso en esta ventana, con su etapa y preguntas pendientes; "pausar" o "detener" act\u00faan en el pr\u00f3ximo punto seguro.'), session: true },
 		{ name: 'lease', usage: '[liberar]', description: t('Estado del lease de escritura del Harness propio del proyecto; "liberar" lo retira cuando el IDE muri\u00f3 con \u00e9l.'), session: true },
 		{ name: 'motor', usage: 'COMANDO [ARGUMENTOS]', description: t('Corre un comando del Harness propio del proyecto (por ejemplo pnpm harness:preflight) en la terminal del IDE, donde pod\u00e9s contestar sus preguntas; el resultado queda en la conversaci\u00f3n.'), session: true },
@@ -374,6 +375,7 @@ export async function runSessionCommand(deps: SessionCommandDeps, action: string
 	}
 	if (action === 'checkpoints') { return runCheckpointsCommand(deps, words, root, session); }
 	if (action === 'objetivos') { return runGoalsCommand(deps, words); }
+	if (action === 'objetivo') { return words.length ? session.requestGoal(words.join(' ')) : t('Uso: /objetivo PEDIDO'); }
 	if (action === 'auditoria') {
 		const directory = deps.runsDirectory?.(root);
 		const lines = directory ? await auditLines(directory) : [];

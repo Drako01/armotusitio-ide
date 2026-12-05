@@ -111,7 +111,12 @@ export async function tryFileLock(file: string, options: FileLockOptions = {}): 
 	};
 	const isStale = async (): Promise<boolean> => {
 		const [record, stat] = await Promise.all([readRecord(file), fs.stat(file).catch(() => undefined)]);
-		return !stat ? false : !record || !isAlive(record.pid) || now() - stat.mtimeMs > staleMs;
+		if (!stat) { return false; }
+		const age = now() - stat.mtimeMs;
+		// An empty lock is either being written right now (its creator opened it and has not written yet) or was left by a
+		// crash between those two steps: only the second is stale, and only once it is no longer fresh. Unreadable content is.
+		if (stat.size === 0) { return age > TAKEOVER_STALE_MS; }
+		return !record || !isAlive(record.pid) || age > staleMs;
 	};
 	const takeOver = async (): Promise<boolean> => {
 		const mutex = file + '.takeover';

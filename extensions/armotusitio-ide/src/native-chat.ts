@@ -76,6 +76,8 @@ export interface ChatMessage {
 	at: string;
 	provider?: NativeProvider;
 	tone?: 'info' | 'error';
+	/** A routine notice (a saved rule, an approved review, attachments): shown as one line the user can expand. */
+	routine?: true;
 	plan?: ChatPlan;
 	run?: ChatRunSummary;
 }
@@ -354,8 +356,8 @@ export type ChatMode = 'ask' | 'act';
 
 /** A direct run ("Actuar") has no reviewed plan. Version 0 never collides with a proposed plan, whose versions start at 1. */
 export const DIRECT_PLAN_VERSION = 0;
-export function directPlan(request: string): ChatPlan {
-	const candidate = { version: DIRECT_PLAN_VERSION, title: request.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Direct request', summary: request.slice(0, 4000), steps: [], files: [], risks: [], skills: [] };
+export function directPlan(request: string, files: readonly string[] = []): ChatPlan {
+	const candidate = { version: DIRECT_PLAN_VERSION, title: request.replace(/\s+/g, ' ').trim().slice(0, 200) || 'Direct request', summary: request.slice(0, 4000), steps: [], files: [...files], risks: [], skills: [] };
 	return { ...candidate, digest: chatPlanDigest(candidate) };
 }
 

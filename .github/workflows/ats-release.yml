@@ -153,11 +153,11 @@ jobs:
         with:
           node-version-file: .nvmrc
       - uses: ./.github/actions/setup-pnpm
+      # node_modules is not cached on Windows: restored from the cache, pnpm's links come back unreadable ("Access is
+      # denied" while inspecting optional dependencies) and every install retry fails. A fresh install takes about a minute.
       - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
         with:
-          path: |
-            **/node_modules
-            .build/npm
+          path: .build/npm
           key: ats-windows-x64-${{ hashFiles('.nvmrc', 'package.json', '**/pnpm-lock.yaml', '**/pnpm-workspace.yaml', '**/.pnpmfile.mjs', 'extensions/armotusitio-ide/package-lock.json', 'build/npm/**') }}
       - name: Install the exact lockfiles
         shell: pwsh
