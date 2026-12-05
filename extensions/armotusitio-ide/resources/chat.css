@@ -65,6 +65,11 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .log:focus-v
 .provider-option:hover:not(:disabled) { border-color: var(--chat-accent); background: var(--vscode-toolbar-hoverBackground); }
 .provider-option[aria-checked="true"] { border-color: var(--chat-accent); box-shadow: inset 0 -2px var(--chat-accent); background: var(--vscode-toolbar-activeBackground, var(--vscode-list-hoverBackground)); }
 .provider-icon { width: 19px; height: 19px; flex: none; }
+.provider-option.collaborative { gap: 2px; }
+.provider-option.collaborative .provider-icon { width: 15px; height: 15px; }
+.provider-plus { font-size: 11px; font-weight: 700; opacity: .8; }
+.collaboration-turns { flex-basis: 100%; font-size: 12px; }
+.collaboration-turns ol { margin: 4px 0 0; padding-left: 20px; color: var(--vscode-descriptionForeground); }
 .provider-status { display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; flex: none; border: 1px solid currentColor; border-radius: 50%; font-size: 10px; line-height: 1; font-weight: 700; color: var(--vscode-foreground); background: var(--vscode-input-background); }
 [data-status="ready"] .provider-status { border-color: var(--chat-ok); }
 [data-status="unauthenticated"] .provider-status, [data-status="incompatible"] .provider-status { border-color: var(--chat-warning); }
@@ -240,6 +245,9 @@ button:focus-visible, select:focus-visible, textarea:focus-visible, .log:focus-v
 .suggest-label { flex: none; font-weight: 600; }
 .suggest-detail { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .75; }
 .composer-box:focus-within { border-color: var(--chat-accent); }
+/* A narrow side bar keeps the whole line for the text; attach goes left and the actions right, on a second row. */
+.composer { container-type: inline-size; }
+@container (max-width: 380px) { .composer-box { flex-wrap: wrap; } .composer .composer-box textarea { flex: 1 1 100%; order: -1; } .composer-box .attach { margin-right: auto; } }
 .composer textarea { flex: 1; min-height: 24px; max-height: 240px; padding: 4px 0; resize: none; border: 0; outline: none; font: inherit; color: var(--vscode-input-foreground); background: transparent; }
 .composer textarea:focus-visible { outline: none; }
 /* Message options under the text: quiet until hovered or focused, so the text stays the main thing. */

@@ -513,6 +513,13 @@
 					"title": "ArmoTuSitio",
 					"icon": "resources/ats.svg"
 				}
+			],
+			"secondarySidebar": [
+				{
+					"id": "atsHarnessSecondary",
+					"title": "Chat Harness",
+					"icon": "resources/ats.svg"
+				}
 			]
 		},
 		"views": {
@@ -526,12 +533,23 @@
 					"id": "atsHarness.chat",
 					"name": "Chat Harness"
 				}
+			],
+			"atsHarnessSecondary": [
+				{
+					"type": "webview",
+					"id": "atsHarness.chatSecondary",
+					"name": "Chat Harness"
+				}
 			]
 		},
 		"commands": [
 			{
 				"command": "atsIde.chatSidebar",
 				"title": "ArmoTuSitio: Abrir Chat Lateral"
+			},
+			{
+				"command": "atsIde.chatSecondarySidebar",
+				"title": "ArmoTuSitio: Abrir Chat en la Barra Lateral Secundaria"
 			},
 			{
 				"command": "atsHarness.nativeRemoveConfiguration",

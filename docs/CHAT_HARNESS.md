@@ -45,6 +45,16 @@ Every agent command passes, in order:
 
 `NativeHarness.execute` reports each persisted wave through `onProgress`; the chat card advances as gates finish, without polling. The chat orders the verification task with the failed gates of a correction first, then the gates the change can affect (`impactedGates`: project-wide gates and the gates of touched subprojects), then the rest. Gates are ordered, never skipped: the engine stops at the first failed wave, and a pass still means every gate ran. The card, the evidence and the reviewed plan revision keep the original order.
 
+## Codex + Claude mode
+
+The provider selector offers Codex, Claude Code and an explicit "Codex + Claude" mode. The mode is a flag on the conversation (`ChatConversation.collaboration`), not a third provider: accounts, models, efforts and per-workspace preferences stay per provider, and one chat session shows the whole flow.
+
+- Flow: Codex implements, the IDE runs the gates, Claude reviews read-only, Codex corrects blocking findings, the gates run again and Claude reviews again. Rounds are bounded by `MAX_CORRECTIONS` and stop when Claude repeats the same findings. The gates decide the result; a review never turns a failed run into a pass.
+- Roles are fixed: Codex is the only writer. Claude runs with the `reviewer` role, which requires `readOnly` (`--permission-mode plan`, tools `Read,Glob,Grep`, and the read-only scope check), so read-only is enforced, not just requested.
+- The reviewer receives the base commit, the diff of the change, the approved plan's steps as acceptance criteria and the gate results. Secret files (`SECRET_NAME`) are left out and secret-looking values are masked (`redactSecrets`). It never receives the conversation history, environment variables or credentials. The chat says this once when the mode is turned on.
+- `ChatRuntime.reviewWith` reviews with exactly the chosen provider and ignores `atsHarness.independentReview`. A missing, signed-out or exhausted Claude throws `HARNESS_REVIEWER_UNAVAILABLE` or `HARNESS_REVIEWER_QUOTA`: the chat names Claude, keeps Codex's verified changes, and never switches provider. "Reintentar revisión" reruns only the review (no write is repeated); blocking findings then go to Codex under the approved plan.
+- Each turn is recorded in `collaboration.turns` (role, provider, provider session id when reported, status and a short model-free result) and shown under the latest run. Cancellation uses the same `AbortSignal` as any run. Nothing in this mode pushes, merges, publishes or changes permissions.
+
 ## Result cache and storage
 
 Gate results are reused only when their exact inputs repeat (`native-result-cache.ts`, disk or Redis). Every entry is sealed with an HMAC-SHA256 over its key and value. The signing secret is 32 random bytes kept in the IDE's `SecretStorage` (`atsHarness.resultCache.signingKey`). An entry whose seal does not verify is a miss, so writing the cache folder or the Redis database cannot mark a gate as passed.

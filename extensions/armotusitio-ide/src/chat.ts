@@ -4,6 +4,8 @@
  *--------------------------------------------------------------------------------------------*/
 import { oneOf, parseChatMessage, type ChatWebviewMessage } from './chat-protocol.ts';
 const CHAT_PROVIDERS = ['codex', 'claude'] as const;
+/** The selector also offers the explicit collaborative mode; accounts, models and efforts stay per provider. */
+const CHAT_PROVIDER_CHOICES = [...CHAT_PROVIDERS, 'codex+claude'] as const;
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
@@ -159,7 +161,8 @@ async function probeProvider(provider: any, diagnose = diagnoseProvider) {
 /** Webview copy. Templates pass their own placeholders so the webview fills them with live values. */
 function labels(t: any) {
 	return {
-		title: t('Chat Harness'), project: t('Proyecto'), provider: t('IA'), codex: 'Codex', claude: 'Claude Code',
+		title: t('Chat Harness'), project: t('Proyecto'), provider: t('IA'), codex: 'Codex', claude: 'Claude Code', collaborative: 'Codex + Claude', collaborativeHint: t('Codex implementa y corrige; Claude revisa en solo lectura'),
+		retryReview: t('Reintentar revisi\u00f3n'), collaborationTurns: t('Turnos de Codex + Claude'), collaborationRoles: { implementer: t('Implementa'), reviewer: t('Revisa'), corrector: t('Corrige'), validation: t('Valida') },
 		model: t('Modelo de {0}', '{0}'), modelDefault: t('Predeterminado: {0}', '{0}'), modelCliDefault: t('Modelo predeterminado'),
 		effort: t('Razonamiento de {0}', '{0}'), effortShort: t('Razonamiento'), effortDefault: t('Razonamiento: predeterminado'), effortLevels: { low: t('Bajo'), medium: t('Medio'), high: t('Alto'), xhigh: t('Extra alto'), max: t('M\u00e1ximo') },
 		effortHint: t('M\u00e1s razonamiento: respuestas m\u00e1s pensadas, pero m\u00e1s lentas y con m\u00e1s consumo. Algunos niveles dependen del modelo.'),
@@ -752,6 +755,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			}
 			if (action === 'approve' && typeof message.digest === 'string' && /^[a-f0-9]{64}$/.test(message.digest)) { await session.approve(message.digest); }
 			if (action === 'continue' && typeof message.messageId === 'string' && message.messageId.length <= 64) { await session.continueRun(message.messageId); }
+			if (action === 'retryReview') { await session.retryReview(); }
 			if (action === 'discard' && typeof message.messageId === 'string' && message.messageId.length <= 64) {
 				if (await confirmDiscard()) { await session.discardRun(message.messageId); }
 			}
@@ -795,7 +799,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			}
 			if (action === 'openHome') { await vscode.commands.executeCommand('atsIde.home'); }
 			if (action === 'cancel') { session.cancel(); }
-			if (action === 'provider' && oneOf(CHAT_PROVIDERS, message.provider)) { await session.selectProvider(message.provider); }
+			if (action === 'provider' && oneOf(CHAT_PROVIDER_CHOICES, message.provider)) { await session.selectProvider(message.provider); }
 			if (action === 'accounts') { await vscode.commands.executeCommand('atsHarness.accounts.open'); void refreshAccounts(folder).catch(() => undefined); }
 			if (action === 'account' && profiles && oneOf(CHAT_PROVIDERS, message.provider) && typeof message.profileId === 'string' && folder) {
 				// The choice applies to new runs; a session that already exists keeps the account it started with.
@@ -920,8 +924,12 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 		attachSurface(panel);
 	}));
 	context.subscriptions.push(vscode.commands.registerCommand('atsIde.chatSidebar', () => vscode.commands.executeCommand('atsHarness.chat.focus')));
+	context.subscriptions.push(vscode.commands.registerCommand('atsIde.chatSecondarySidebar', () => vscode.commands.executeCommand('atsHarness.chatSecondary.focus')));
 	if (vscode.window?.registerWebviewViewProvider) {
-		context.subscriptions.push(vscode.window.registerWebviewViewProvider('atsHarness.chat', { resolveWebviewView: attachSurface }, { webviewOptions: { retainContextWhenHidden: true } }));
+		// The same chat surface lives in the primary and the secondary side bar; both share sessions and state.
+		for (const view of ['atsHarness.chat', 'atsHarness.chatSecondary']) {
+			context.subscriptions.push(vscode.window.registerWebviewViewProvider(view, { resolveWebviewView: attachSurface }, { webviewOptions: { retainContextWhenHidden: true } }));
+		}
 	}
 
 	if (vscode.workspace.onDidChangeConfiguration) {

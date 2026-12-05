@@ -27,14 +27,18 @@ import type { ActivityActionId, ActivityItem } from './native-activity-feed.ts';
 import type { RunDiffSummary, RunFileChange } from './native-run-diff.ts';
 import { summarizeSteps, upsertStep, type AgentTodo, type ChatStep } from './native-run-steps.ts';
 import {
-	buildContinuationInstruction, buildConversationDelta, buildConversationInstruction, buildDirectInstruction, buildImplementationInstruction, buildRepairInstruction, buildReviewFixInstruction, buildReviewInstruction, chatMessage, MAX_SUSPENDED, DIRECT_PLAN_VERSION, directPlan, extractChatPlan, harnessErrorCode, harnessErrorDetail, latestPlanMessage, MAX_USER_MESSAGE_CHARS, pendingAlive, promptBudget, samePlanContent,
-	type ChatConversation, type ChatMessage, type ChatMode, type ChatPlan, type ChatProjectContext, type ChatRunSummary, type ChatStore, type GateSummary, type ImplementStage, type RepairStopReason, type RunStatus, type SuspendedIntent
+	buildContinuationInstruction, buildConversationDelta, buildConversationInstruction, buildDirectInstruction, buildImplementationInstruction, buildRepairInstruction, buildReviewFixInstruction, buildReviewInstruction, chatMessage, MAX_SUSPENDED, DIRECT_PLAN_VERSION, directPlan, extractChatPlan, harnessErrorCode, harnessErrorDetail, latestPlanMessage, MAX_COLLABORATION_TURNS, MAX_USER_MESSAGE_CHARS, pendingAlive, promptBudget, samePlanContent,
+	type ChatConversation, type ChatMessage, type CollaborationTurn, type ChatMode, type ChatPlan, type ChatProjectContext, type ChatRunSummary, type ChatStore, type GateSummary, type ImplementStage, type RepairStopReason, type RunStatus, type SuspendedIntent
 } from './native-chat.ts';
 import { MAX_CORRECTIONS } from './native-orchestrator.ts';
 import { parseReview, roleInstruction, type Finding } from './native-roles.ts';
 
 /** Review findings as a Markdown list for the chat. */
 const findingList = (findings: readonly Finding[]): string => findings.slice(0, 20).map(finding => '- ' + (finding.file ? '`' + finding.file + '`: ' : '') + finding.text).join('\n');
+/** Order-independent identity of a set of findings, to detect a review that repeats itself. */
+const findingSignature = (findings: readonly Finding[]): string => findings.map(finding => (finding.file ?? '') + '\u0000' + finding.text.trim().toLowerCase()).sort().join('\u0001');
+/** A reviewer failure for the user: a Harness code becomes its recovery hint, provider text stays as reported. */
+const reviewerReason = (t: Translate, reason: string): string => /^HARNESS_[A-Z_]+$/.test(reason) ? recoveryHint(t, reason) : reason;
 
 export type { ImplementStage } from './native-chat.ts';
 
@@ -119,8 +123,18 @@ export interface ChatRuntime {
 	 * change's real diff to the instruction. Absent or switched off: runs end after their gates, as before.
 	 */
 	/** `avoid` is the provider not to pick when another is usable: the implementer, or a reviewer that already failed. */
-	review?(avoid: NativeProvider, instruction: string, diff: RunDiffSummary, signal: AbortSignal): Promise<{ provider: NativeProvider; status: RunStatus; output: string }>;
+	review?(avoid: NativeProvider, instruction: string, diff: RunDiffSummary, signal: AbortSignal): Promise<ReviewTurn>;
+	/**
+	 * "Codex + Claude": a read-only review by exactly `reviewer`, whatever the independent-review setting says. It throws
+	 * HARNESS_REVIEWER_UNAVAILABLE or HARNESS_REVIEWER_QUOTA instead of choosing another provider.
+	 */
+	reviewWith?(reviewer: NativeProvider, instruction: string, diff: RunDiffSummary, signal: AbortSignal): Promise<ReviewTurn>;
 }
+export interface ReviewTurn { provider: NativeProvider; status: RunStatus; output: string; sessionId?: string }
+/** The selector's choices: one provider, or the explicit collaborative mode. */
+export type ChatProviderChoice = NativeProvider | 'codex+claude';
+/** Collaborative roles are fixed: Codex is the only writer, Claude only reviews. */
+const COLLABORATION = { implementer: 'codex', reviewer: 'claude' } as const satisfies Record<string, NativeProvider>;
 export interface ChatActivity {
 	kind: 'thinking' | 'executing';
 	provider: NativeProvider;
@@ -142,6 +156,8 @@ export interface ChatSnapshot {
 	/** Last automatic routing decision, names and reasons only; no source or secrets. */
 	skillSelection?: SkillSelection['trace'];
 	provider: NativeProvider;
+	/** "Codex + Claude" mode: the turns of the latest collaborative work and whether a failed review can be retried. */
+	collaboration?: { turns: CollaborationTurn[]; reviewRetryable: boolean };
 	/** Increments whenever `messages` changes, so hosts can skip resending an unchanged history. */
 	revision: number;
 	/** Session and weekly usage the providers reported; absent for a provider that reported none (never a guessed zero). */
@@ -455,6 +471,7 @@ export class HarnessChatSession {
 		const quota = this.quotaStatus();
 		return {
 			provider: this.conversation.provider,
+			...(this.conversation.collaboration ? { collaboration: { turns: this.conversation.collaboration.turns.slice(-12), reviewRetryable: !this.activity && !!this.conversation.collaboration.pendingReview } } : {}),
 			...(this.skillSelection.length ? { skillSelection: this.skillSelection.map(entry => ({ ...entry })) } : {}),
 			revision: this.revision,
 			messages: this.conversation.messages,
@@ -512,10 +529,19 @@ export class HarnessChatSession {
 	}
 
 	/** Switching provider affects only future turns; a running turn keeps the provider it started with. */
-	async selectProvider(provider: NativeProvider): Promise<void> {
-		if (provider !== 'codex' && provider !== 'claude') { throw Error('HARNESS_PROVIDER_UNSUPPORTED'); }
+	async selectProvider(choice: ChatProviderChoice): Promise<void> {
+		if (choice !== 'codex' && choice !== 'claude' && choice !== 'codex+claude') { throw Error('HARNESS_PROVIDER_UNSUPPORTED'); }
+		const collaborative = choice === 'codex+claude';
+		const provider: NativeProvider = collaborative ? COLLABORATION.implementer : choice;
 		const previous = this.conversation.provider;
+		const wasCollaborative = !!this.conversation.collaboration;
 		this.conversation.provider = provider;
+		if (collaborative && !wasCollaborative) {
+			this.conversation.collaboration = { turns: [] };
+			// Said once, when the mode starts: what crosses from one provider to the other.
+			this.conversation.messages.push(chatMessage('notice', this.t('Modo Codex + Claude: Codex implementa y corrige; Claude revisa en solo lectura. Con Claude se comparte solo el commit base, el diff de los cambios (sin archivos de secretos y con valores sensibles enmascarados), los pasos del plan aprobado y el resultado de las verificaciones. Nunca variables de entorno, credenciales ni el historial completo. Las pruebas deciden el resultado.'), { tone: 'info', provider }));
+		}
+		if (!collaborative && wasCollaborative) { delete this.conversation.collaboration; }
 		// A native session never moves between providers: the other one starts its own session with this conversation as
 		// explicit context, and the previous session stays resumable if the user switches back.
 		if (previous !== provider && this.conversation.messages.length && (await this.transportState(provider))?.native) {
@@ -1022,6 +1048,8 @@ export class HarnessChatSession {
 		const controller = new AbortController();
 		this.activity = { kind: 'executing', provider, startedAt: new Date().toISOString(), observedBytes: 0, stage: 'preparing', planVersion: plan.version, gates: context.verification?.gates.map(gate => ({ id: gate.id, status: 'pending' as const })) ?? [] };
 		this.conversation.pending = [{ kind: 'executing', startedAt: this.activity.startedAt, planVersion: plan.version, pid: process.pid }];
+		// A new run supersedes a review that could not run: its own review covers what it changes.
+		if (this.conversation.collaboration) { delete this.conversation.collaboration.pendingReview; }
 		this.turnOk = false;
 		const started = Date.now();
 		const runHooks = this.hooks(() => controller.abort());
@@ -1056,6 +1084,9 @@ export class HarnessChatSession {
 					const result = await this.runtime.implement({ provider, instruction: request.instruction, plan, verificationRevision: context.verification?.revision, ...(request.failedFirst ? { failedFirst: request.failedFirst } : {}), ...(request.resumeSession ? { resumeSession: request.resumeSession } : {}), ...(transport ? { transport } : {}) }, hooks, controller.signal);
 					this.noteUsage(provider, result.agent.usage, result.agent.firstTokenMs);
 					await this.noteQuota(provider, result.agent.quota);
+					const sessionId = result.agent.sessionId ?? transport?.conversationId;
+					this.recordTurn({ role: request.repair ? 'corrector' : 'implementer', provider, ...(sessionId ? { sessionId } : {}), status: result.agent.status, result: result.diff.count + ' files' });
+					this.recordTurn({ role: 'validation', provider: 'harness', status: result.verification.status, result: result.verification.gates.filter(gate => gate.status === 'passed').length + '/' + result.verification.gates.length + ' gates passed' });
 					// The agent result decides first; a passing agent is only as good as its verification.
 					let status: RunStatus = result.agent.status;
 					if (status === 'passed' && result.verification.status !== 'skipped') { status = result.verification.status; }
@@ -1102,10 +1133,21 @@ export class HarnessChatSession {
 			};
 			await runAndRepair({ instruction, resumeSession: options.resumeSession, continued: options.continued });
 			// Independent review (the goal team's reviewer): blocking findings are corrected and verified again, bounded.
-			for (let round = 0; this.turnOk && changes.size && this.runtime.review && !controller.signal.aborted; round++) {
+			// "Codex + Claude" always reviews, with Claude only; a repeated set of findings stops instead of looping.
+			const collaborative = !!this.conversation.collaboration;
+			let previousFindings: string | undefined;
+			for (let round = 0; this.turnOk && changes.size && (collaborative ? this.runtime.reviewWith : this.runtime.review) && !controller.signal.aborted; round++) {
 				hooks.stage('reviewing');
-				const blocking = await this.independentReview(plan, provider, { available: true, files: [...changes.values()], count: changes.size }, controller.signal);
+				const evidence = this.conversation.messages.findLast(message => message.run?.planVersion === plan.version)?.run?.verification.gates;
+				const blocking = await this.independentReview(plan, provider, { available: true, files: [...changes.values()], count: changes.size }, controller.signal, collaborative ? evidence ?? [] : undefined);
 				if (!blocking.length || controller.signal.aborted) { break; }
+				const findings = findingSignature(blocking);
+				if (collaborative && findings === previousFindings) {
+					this.turnOk = false;
+					this.conversation.messages.push(chatMessage('notice', this.t('Claude volvi\u00f3 a marcar los mismos {0} problemas despu\u00e9s de la correcci\u00f3n de Codex: corto las rondas para no repetir trabajo. Revisalos:', String(blocking.length)) + '\n\n' + findingList(blocking), { tone: 'error', provider: COLLABORATION.reviewer }));
+					break;
+				}
+				previousFindings = findings;
 				if (round >= MAX_CORRECTIONS) {
 					this.turnOk = false;
 					this.conversation.messages.push(chatMessage('notice', this.t('La revisi\u00f3n independiente todav\u00eda marca {0} problemas despu\u00e9s de {1} correcciones; no lo doy por terminado. Revisalos:', String(blocking.length), String(MAX_CORRECTIONS)) + '\n\n' + findingList(blocking), { tone: 'error', provider }));
@@ -1131,8 +1173,9 @@ export class HarnessChatSession {
 	 * One independent review round; returns its blocking findings. A review that cannot run or answers without a valid
 	 * `harness-review` block is reported as not done, never as approved, and does not block the verified change.
 	 */
-	private async independentReview(plan: ChatPlan, provider: NativeProvider, diff: RunDiffSummary, signal: AbortSignal): Promise<Finding[]> {
-		const instruction = buildReviewInstruction(plan, diff.files.map(file => file.path), roleInstruction('reviewer'));
+	private async independentReview(plan: ChatPlan, provider: NativeProvider, diff: RunDiffSummary, signal: AbortSignal, evidence?: readonly GateSummary[]): Promise<Finding[]> {
+		const instruction = buildReviewInstruction(plan, diff.files.map(file => file.path), roleInstruction('reviewer'), evidence);
+		if (evidence) { return this.collaborativeReview(plan, diff, instruction, signal); }
 		let avoid = provider;
 		let result: Awaited<ReturnType<NonNullable<ChatRuntime['review']>>> | undefined;
 		let review: ReturnType<typeof parseReview> | undefined;
@@ -1163,6 +1206,75 @@ export class HarnessChatSession {
 			this.conversation.messages.push(chatMessage('notice', this.t('Revisi\u00f3n independiente de {0}: aprobada, puntaje {1} de 10.', result.provider, String(review.score)) + (suggestions ? ' ' + this.t('Sugerencias (no bloquean):') + '\n\n' + findingList(review.findings) : ''), { tone: 'info', provider: result.provider }));
 		}
 		return blocking;
+	}
+
+	/**
+	 * Claude's review in "Codex + Claude". Nothing replaces it: a missing CLI, a signed-out account, an exhausted quota or an
+	 * invalid answer is named, Codex's verified work stays as it is, and the review alone can be retried later.
+	 */
+	private async collaborativeReview(plan: ChatPlan, diff: RunDiffSummary, instruction: string, signal: AbortSignal): Promise<Finding[]> {
+		const reviewer = COLLABORATION.reviewer;
+		const collaboration = this.conversation.collaboration!;
+		const pending = { plan: structuredClone(plan), files: diff.files.map(file => ({ ...file })) };
+		let result: ReviewTurn | undefined;
+		let reason: string | undefined;
+		try { result = await this.runtime.reviewWith!(reviewer, instruction, diff, signal); }
+		catch (error) { reason = harnessErrorCode(error); }
+		const review = result?.status === 'passed' ? parseReview(result.output) : undefined;
+		if (!review) {
+			if (signal.aborted) { return []; }
+			reason ??= result && result.status !== 'passed' ? result.output.trim().split('\n', 1)[0].slice(0, 240) : this.t('no devolvi\u00f3 un resultado v\u00e1lido');
+			collaboration.pendingReview = pending;
+			this.recordTurn({ role: 'reviewer', provider: reviewer, ...(result?.sessionId ? { sessionId: result.sessionId } : {}), status: result?.status ?? 'blocked', result: reason.slice(0, 120) });
+			this.turnOk = false;
+			this.conversation.messages.push(chatMessage('notice', this.t('La revisi\u00f3n de Claude Code no se pudo hacer. Motivo: {0} \u2014 No cambi\u00e9 a otro proveedor. Lo que hizo Codex queda guardado y verificado por las pruebas, pero sin revisar: cuando Claude est\u00e9 disponible, us\u00e1 \u00abReintentar revisi\u00f3n\u00bb (no repite ninguna escritura).', reviewerReason(this.t, reason)), { tone: 'error', provider: reviewer }));
+			return [];
+		}
+		delete collaboration.pendingReview;
+		const blocking = review.findings.filter(finding => finding.severity === 'blocking');
+		this.recordTurn({ role: 'reviewer', provider: reviewer, ...(result!.sessionId ? { sessionId: result!.sessionId } : {}), status: blocking.length ? 'changes-requested' : 'approved', result: blocking.length + ' blocking, ' + (review.findings.length - blocking.length) + ' suggestions, score ' + review.score });
+		if (!blocking.length) {
+			this.conversation.messages.push(chatMessage('notice', this.t('Revisi\u00f3n de Claude Code: aprobada, puntaje {0} de 10.', String(review.score)) + (review.findings.length ? ' ' + this.t('Sugerencias (no bloquean):') + '\n\n' + findingList(review.findings) : ''), { tone: 'info', provider: reviewer }));
+		}
+		return blocking;
+	}
+
+	/**
+	 * the retry review action: only Claude's read-only review of the changes Codex already made. Blocking findings go to Codex for
+	 * a correction under the plan the user approved, followed by the gates and another review.
+	 */
+	async retryReview(): Promise<void> {
+		if (this.activity) { throw Error('HARNESS_ALREADY_RUNNING'); }
+		await this.refreshContext();
+		const pending = this.conversation.collaboration?.pendingReview;
+		if (!pending || !this.context || !this.runtime.reviewWith) { throw Error('HARNESS_CHAT_REVIEW_NOT_RETRYABLE'); }
+		const plan = pending.plan;
+		const controller = new AbortController();
+		this.activity = { kind: 'executing', provider: COLLABORATION.reviewer, startedAt: new Date().toISOString(), observedBytes: 0, stage: 'reviewing', planVersion: plan.version, gates: [] };
+		this.conversation.pending = [{ kind: 'executing', startedAt: this.activity.startedAt, planVersion: plan.version, pid: process.pid, stage: 'reviewing' }];
+		this.hooks(() => controller.abort());
+		let blocking: Finding[] = [];
+		try {
+			await this.persist();
+			const evidence = this.conversation.messages.findLast(message => message.run?.planVersion === plan.version)?.run?.verification.gates ?? [];
+			blocking = await this.independentReview(plan, COLLABORATION.implementer, { available: true, files: pending.files, count: pending.files.length }, controller.signal, evidence);
+		} catch (error) {
+			this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: 'error', provider: COLLABORATION.reviewer }));
+		} finally {
+			this.finish();
+			await this.persist();
+		}
+		if (!blocking.length || controller.signal.aborted) { return; }
+		this.conversation.messages.push(chatMessage('notice', this.t('La revisi\u00f3n de Claude Code encontr\u00f3 {0} problemas y Codex los est\u00e1 corrigiendo:', String(blocking.length)) + '\n\n' + findingList(blocking), { tone: 'info', provider: COLLABORATION.implementer }));
+		await this.execute(plan, COLLABORATION.implementer, buildReviewFixInstruction(plan, blocking, 1, MAX_CORRECTIONS, pending.files.map(file => file.path)), { continued: true });
+	}
+
+	/** Appends one entry to the collaborative ledger; outside "Codex + Claude" nothing is recorded. */
+	private recordTurn(turn: Omit<CollaborationTurn, 'at'>): void {
+		const collaboration = this.conversation.collaboration;
+		if (!collaboration) { return; }
+		collaboration.turns.push({ at: new Date().toISOString(), ...turn, status: turn.status.slice(0, 32), result: turn.result.slice(0, 240) });
+		if (collaboration.turns.length > MAX_COLLABORATION_TURNS) { collaboration.turns.splice(0, collaboration.turns.length - MAX_COLLABORATION_TURNS); }
 	}
 
 	/**
