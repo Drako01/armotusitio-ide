@@ -77,6 +77,7 @@ import { AgentsWindowGraphic, AgentsWindowGraphicDesign } from '../../chat/brows
 import { WelcomeSignInCard } from '../../chat/browser/agentSessions/welcomeSignInCard.js';
 import { AgentsWindowGraphicVariant, getWelcomePageCardSurface, WelcomeSignInStyle } from '../../chat/common/constants.js';
 import { GettingStartedFocusOutline } from './gettingStartedFocusOutline.js';
+import { ArmotusitioFamily } from './armotusitioFamily.js';
 import { ISizeService } from '../../../../platform/theme/common/sizeService.js';
 import { IChatEntitlementService } from '../../../services/chat/common/chatEntitlementService.js';
 import { AccessibilityVerbositySettingId } from '../../accessibility/browser/accessibilityConfiguration.js';
@@ -87,6 +88,7 @@ import { ScrollbarVisibility } from '../../../../base/common/scrollable.js';
 const SLIDE_TRANSITION_TIME_MS = 250;
 const configurationKey = 'workbench.startupEditor';
 const ARMOTUSITIO_SITE = 'https://armotusitio.com.ar';
+const ARMOTUSITIO_LOGO = 'vs/workbench/contrib/welcomeGettingStarted/common/media/armotusitio-logo.png';
 
 export const allWalkthroughsHiddenContext = new RawContextKey<boolean>('allWalkthroughsHidden', false);
 export const inWelcomeContext = new RawContextKey<boolean>('inWelcome', false);
@@ -955,7 +957,7 @@ export class GettingStartedPage extends EditorPane {
 		);
 		header.classList.add('armotusitio-header');
 		header.prepend($('img.armotusitio-logo', {
-			src: FileAccess.asBrowserUri('vs/workbench/contrib/welcomeGettingStarted/common/media/armotusitio-logo.png').toString(true),
+			src: FileAccess.asBrowserUri(ARMOTUSITIO_LOGO).toString(true),
 			alt: '', width: 88, height: 88
 		}));
 
@@ -967,6 +969,8 @@ export class GettingStartedPage extends EditorPane {
 		const gettingStartedList = this.buildGettingStartedWalkthroughsList();
 
 		const footerChildren: HTMLElement[] = [];
+		const family = this.categoriesSlideDisposables.add(this.instantiationService.createInstance(ArmotusitioFamily, FileAccess.asBrowserUri(ARMOTUSITIO_LOGO).toString(true)));
+		footerChildren.push(family.element);
 		const agentsWindowGraphic = this.categoriesSlideDisposables.add(this.instantiationService.createInstance(AgentsWindowGraphic));
 		const signInCard = this.categoriesSlideDisposables.add(this.instantiationService.createInstance(WelcomeSignInCard));
 		const agentsBanner = createAgentsBanner(
