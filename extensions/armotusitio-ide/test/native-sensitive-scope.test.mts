@@ -115,6 +115,22 @@ test('reports, instead of failing, an ignored tree beyond the depth limit', asyn
 	});
 });
 
+test('reports, instead of failing, an ignored folder the user cannot read', { skip: process.platform !== 'win32' && process.getuid?.() === 0 }, async () => {
+	await withRepository('.evidence/', async root => {
+		const locked = path.join(root, '.evidence', 'package');
+		await fs.mkdir(locked, { recursive: true });
+		// Another tool left the folder with an ACL that denies the user (Windows) or without permissions (POSIX).
+		const lock = (deny: boolean) => process.platform === 'win32'
+			? execFileSync('icacls', [locked, deny ? '/deny' : '/remove:d', os.userInfo().username + (deny ? ':(OI)(CI)F' : '')], { stdio: 'ignore' })
+			: fs.chmod(locked, deny ? 0o000 : 0o700);
+		await lock(true);
+		try {
+			const scan = await sensitiveScopeDigest(root);
+			assert.deepEqual({ entries: scan.entries, unscanned: scan.unscanned }, { entries: 0, unscanned: ['.evidence/package'] });
+		} finally { await lock(false); }
+	});
+});
+
 test('an unscanned tree is part of the digest, so a newly unscanned folder is a change', async () => {
 	await withRepository('vendored/', async root => {
 		const before = await sensitiveScopeDigest(root);

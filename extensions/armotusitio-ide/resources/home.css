@@ -171,13 +171,14 @@ summary:focus-visible { outline: 1px solid var(--vscode-focusBorder); outline-of
 .hero-flow strong { display: block; font-size: 13px; color: #fff; }
 .hero-flow li span:not(.flow-step) { display: block; font-size: 12px; color: rgba(255, 255, 255, .74); }
 .notice { margin: 0 0 20px; padding: 10px 14px; border-radius: var(--ats-radius-sm); border: 1px solid var(--ats-warn); border-left-width: 4px; background: rgba(251, 191, 36, .08); }
-.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin: 0; }
+.stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin: 0; }
 .stat { display: grid; gap: 2px; padding: 16px 18px; border-radius: var(--ats-radius); border: 1px solid var(--ats-border); background: var(--ats-surface); color: inherit; text-decoration: none; transition: background .15s ease, transform .15s ease, border-color .15s ease; }
 .stat:hover { background: var(--ats-surface-hover); transform: translateY(-1px); border-color: var(--ats-run); }
 .stat:focus-visible { outline: 2px solid var(--vscode-focusBorder); outline-offset: 2px; }
 .stat-value { font-size: 28px; font-weight: 700; line-height: 1.1; color: var(--ats-run); font-variant-numeric: tabular-nums; }
 .stat.warn .stat-value { color: var(--ats-warn); }
 .stat.ok .stat-value { color: var(--ats-ok); }
+.stat.danger .stat-value { color: var(--ats-danger); }
 .stat-label { font-size: 12px; color: var(--ats-muted); }
 .section-title, .feed-section h2 { margin: 0 0 12px; font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; color: var(--ats-muted); }
 .quick { margin-top: 28px; }
@@ -222,7 +223,7 @@ body.vscode-light:not(.vscode-high-contrast) .quick-icon { color: var(--ats-navy
 footer { text-align: center; }
 footer a { color: var(--vscode-textLink-foreground); }
 @media (max-width: 760px) { .hero { grid-template-columns: 1fr; padding: 24px; gap: 22px; } .hero::before, .hero::after { display: none; } }
-@media (max-width: 640px) { .stats { gap: 8px; } .stat { padding: 12px; } .stat-value { font-size: 22px; } }
+@media (max-width: 640px) { .stats { gap: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); } .stat { padding: 12px; } .stat-value { font-size: 22px; } }
 @media (max-width: 420px) { main { padding: 16px 12px; } .stats { grid-template-columns: 1fr; } .hero { padding: 18px; } .launcher-box { padding-left: 12px; } .launcher-mark { display: none; } }
 /* High contrast: drop the brand palette and gradients, keep the theme's own colors and borders. */
 body.vscode-high-contrast { --ats-accent: var(--vscode-focusBorder); --ats-accent-strong: var(--vscode-focusBorder); --ats-on-accent: var(--vscode-button-foreground); --ats-blue: var(--vscode-contrastBorder); --ats-navy: var(--vscode-contrastBorder); --ats-ok: var(--vscode-testing-iconPassed); --ats-warn: var(--vscode-editorWarning-foreground); --ats-danger: var(--vscode-errorForeground); --ats-run: var(--vscode-progressBar-background); --ats-radius: 4px; --ats-radius-sm: 4px; --ats-shadow: none; background: var(--vscode-editor-background); --ats-bg: var(--vscode-editor-background); --ats-text: var(--vscode-editor-foreground); --ats-muted: var(--vscode-editor-foreground); --ats-border: var(--vscode-contrastBorder); --ats-surface: transparent; --ats-surface-hover: transparent; }

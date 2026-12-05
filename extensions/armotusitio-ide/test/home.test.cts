@@ -65,7 +65,7 @@ test('home publishes actual session state, reuses one panel and excludes arbitra
 	await h.receive({ action: 'ready' });
 	// Inicio's control center fields (block AC) are checked on their own; the rest of the state keeps its contract.
 	const { inicio, folders, activity, ...state } = h.calls[0];
-	assert.deepEqual(JSON.parse(JSON.stringify({ now: inicio.now, folders, activity })), { now: 'Ahora', folders: [], activity: [] });
+	assert.deepEqual(JSON.parse(JSON.stringify({ now: inicio.now, folders, activity })), { now: 'En curso', folders: [], activity: [] });
 	assert.deepEqual(JSON.parse(JSON.stringify({ ...state, labels: undefined, nativeLabels: undefined })), { type: 'state', draftPersistence: false, trusted: true, projects: [{ name: 'RedEvent', root: '/repo', actions: ['check'], workflow: false, tools: [], provider: 'Codex', customProvider: false, providerSupported: true }], nativeProjects: [], workflows: [], jobs: [{ id: 'task', action: 'check', state: 'cancelled', project: '/repo', startedAt: 1000, endedAt: 2000, repeatable: true, repeatBlocked: false }], progress: [] });
 	assert.match(h.panel.webview.html, /default-src 'none'/);
 	assert.doesNotMatch(h.panel.webview.html, /unsafe-inline|command:|\/repo/);

@@ -108,9 +108,27 @@ export interface GoalIntegration {
 }
 interface GoalRunOptions { delivery?: Delivery; card?: CardContext; linked?: string; /** Receives the end summary (the chat that started the goal). */ onEnd?: (summary: string) => void }
 
+/** Why a goal stopped, in plain words; an unknown reason is shown as recorded. */
+export function goalStopReason(t: (message: string, ...args: string[]) => string, reason: string): string {
+	const [kind, detail = ''] = reason.split(/:(.*)/s);
+	switch (kind) {
+		case 'provider-failed': return t('la IA devolvi\u00f3 un error y no pudo trabajar. Revis\u00e1 tu sesi\u00f3n o tu cupo del proveedor, o eleg\u00ed el otro proveedor, y volv\u00e9 a pedirlo');
+		case 'budget-exhausted': return t('us\u00f3 todo el presupuesto de llamadas a la IA que ten\u00eda aprobado');
+		case 'plateau': return t('dej\u00f3 de mejorar la m\u00e9trica del objetivo');
+		case 'oscillation': return t('estaba cambiando los mismos archivos una y otra vez sin avanzar');
+		case 'definition-of-done': return t('termin\u00f3 los pasos, pero no se cumpli\u00f3 la Definici\u00f3n de Terminado');
+		case 'review-corrections-rejected': return t('la revisi\u00f3n pidi\u00f3 correcciones que no pasaron los controles');
+		case 'user': return t('lo cancelaste vos');
+		case 'conflict': return t('editaste los mismos archivos mientras trabajaba; se conservan los dos cambios ({0})', detail);
+		case 'git': return t('el repositorio no estaba en un estado seguro para seguir ({0})', detail);
+		case 'step-rejected': return t('un paso no pas\u00f3 los controles del IDE ni despu\u00e9s de corregirlo ({0})', detail);
+		default: return reason;
+	}
+}
+
 /** How a goal ended, for the chat that started it: status, branch, push and pull request, in plain words. */
 export function goalSummary(t: (message: string, ...args: string[]) => string, report: Pick<GoalReport, 'status' | 'reason'>, delivery: Pick<Delivery, 'branch'> | undefined, published: PublishedDelivery | undefined): string {
-	const lines = [report.status === 'completed' ? t('El objetivo termin\u00f3 y cumpli\u00f3 la Definici\u00f3n de Terminado.') : t('El objetivo se detuvo sin terminar ({0}).', report.reason ?? report.status)];
+	const lines = [report.status === 'completed' ? t('El objetivo termin\u00f3 y cumpli\u00f3 la Definici\u00f3n de Terminado.') : t('El objetivo se detuvo sin terminar: {0}.', goalStopReason(t, report.reason ?? report.status))];
 	if (delivery) { lines.push(t('Rama: {0}.', delivery.branch)); }
 	if (published?.pullRequest) { lines.push(t('Sub\u00ed la rama y abr\u00ed el pull request: {0}', published.pullRequest)); }
 	else if (published?.pushed) { lines.push(published.error === 'no-base-branch' ? t('Sub\u00ed la rama; no abr\u00ed el PR porque el proyecto no estaba en una rama al empezar.') : t('Sub\u00ed la rama, pero el PR no se pudo abrir: {0}', published.error ?? '')); }
@@ -279,11 +297,16 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		const published: PublishedDelivery | undefined = report.status === 'completed' && delivery && charter.delivery === 'branch-and-pr'
 			? await bestEffort(() => publishDelivery(delivery, deps.deliveryGitTool(delivery.root, delivery.worktree), { title: firstLine(charter.objective, 120), body: pullRequestDescription(content).slice(0, MAX_PR_BODY_LENGTH) }), 'publish delivery')
 			: undefined;
-		const message = report.status === 'completed' ? t('Objetivo terminado: {0}', title) : t('El objetivo se detuvo ({0}): {1}', report.reason ?? report.status, title);
+		const message = report.status === 'completed' ? t('Objetivo terminado: {0}', title) : t('El objetivo se detuvo ({0}): {1}', goalStopReason(t, report.reason ?? report.status), title);
 		options.onEnd?.(goalSummary(t, report, delivery, published));
 		void notifyWebhookSetting(message, report.status);
 		// A part of a multi-repo goal reports to its coordinator instead of asking.
 		if (options.linked) { return; }
+		// The goal is over: waiting for the user's choice must not keep it live (and the project busy) while the notification sits unanswered.
+		void bestEffort(() => offerDelivery(message, packageFile, files, delivery), 'offer delivery');
+	};
+	/** The finished goal's notification and what the user picks in it, whenever they do. */
+	const offerDelivery = async (message: string, packageFile: string, files: string[], delivery: Delivery | undefined): Promise<void> => {
 		const open = t('Abrir entrega'), accept = t('Aceptar'), discard = t('Descartar'), review = t('Revisar inline');
 		const choice = await vscode.window.showInformationMessage(message, open, ...(delivery ? [review, accept, discard] : []));
 		if (choice === open) { await vscode.window.showTextDocument(vscode.Uri.file(packageFile)); }

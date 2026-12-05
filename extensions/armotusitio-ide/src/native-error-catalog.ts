@@ -2,15 +2,80 @@
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-/** What the user can do about each `HARNESS_*` code (block J): exact entries first, then one entry per code family. */
+/**
+ * The error dictionary: the safe code shown for any failure and what the user can do about it (block J).
+ * Exact entries first, then one entry per code family. Operating-system errors get their own codes; anything else
+ * becomes `HARNESS_OPERATION_FAILED`, and its real cause goes to the local error log so it can be diagnosed.
+ */
+import { redactSecrets } from './native-redact.ts';
 
 type Translate = (message: string, ...args: string[]) => string;
 type Hint = (t: Translate) => string;
 
 const DIAGNOSE = '\u00abArmoTuSitio: Diagn\u00f3stico del Harness nativo\u00bb';
+/** Output channel that keeps the real cause of each failure; created in `native-integration.ts`. */
+export const ERROR_LOG_CHANNEL = 'ArmotuSitio Harness: errores';
+const ERROR_LOG = '\u00abSalida \u203a ' + ERROR_LOG_CHANNEL + '\u00bb';
 const RECONCILE_FENCE = '\u00abArmoTuSitio: Reconciliar lock compartido obsoleto\u00bb';
 
+/** Operating-system error numbers (Node `error.code`) worth their own explanation, and the safe code each maps to. */
+const SYSTEM_ERRORS: Record<string, string> = {
+	EPERM: 'HARNESS_SYSTEM_PERMISSION_DENIED', EACCES: 'HARNESS_SYSTEM_PERMISSION_DENIED',
+	ENOENT: 'HARNESS_SYSTEM_NOT_FOUND',
+	ENOSPC: 'HARNESS_SYSTEM_DISK_FULL', EDQUOT: 'HARNESS_SYSTEM_DISK_FULL',
+	EBUSY: 'HARNESS_SYSTEM_FILE_BUSY', ETXTBSY: 'HARNESS_SYSTEM_FILE_BUSY',
+	EMFILE: 'HARNESS_SYSTEM_TOO_MANY_OPEN_FILES', ENFILE: 'HARNESS_SYSTEM_TOO_MANY_OPEN_FILES',
+	ENAMETOOLONG: 'HARNESS_SYSTEM_PATH_TOO_LONG',
+	EROFS: 'HARNESS_SYSTEM_READ_ONLY',
+	ENOMEM: 'HARNESS_SYSTEM_OUT_OF_MEMORY',
+	ECONNREFUSED: 'HARNESS_SYSTEM_NETWORK', ECONNRESET: 'HARNESS_SYSTEM_NETWORK', ENOTFOUND: 'HARNESS_SYSTEM_NETWORK', EAI_AGAIN: 'HARNESS_SYSTEM_NETWORK',
+	ETIMEDOUT: 'HARNESS_SYSTEM_NETWORK', ENETUNREACH: 'HARNESS_SYSTEM_NETWORK', EHOSTUNREACH: 'HARNESS_SYSTEM_NETWORK'
+};
+
+/** Where the real cause of a failure is written; installed once by the extension host. */
+let errorLog: ((line: string) => void) | undefined;
+/** Errors already written, so one failure read by several callers is logged once. */
+const logged = new WeakSet<object>();
+
+/** Sends the real cause of every failure that is not a `HARNESS_*` code to `log` (the IDE's local error log). */
+export function setErrorLog(log: ((line: string) => void) | undefined): void { errorLog = log; }
+
+/** Real cause of a failure, redacted and bounded: type, system code and call, message and the first stack frames. */
+function errorCause(error: unknown): string {
+	if (!(error instanceof Error)) { return redactSecrets(String(error)).slice(0, 500); }
+	const { code, syscall } = error as NodeJS.ErrnoException;
+	const frames = (error.stack ?? '').split('\n').map(line => line.trim()).filter(line => line.startsWith('at ')).slice(0, 4);
+	return redactSecrets([error.name + (code ? ' ' + code : '') + (syscall ? ' (' + syscall + ')' : '') + ': ' + error.message.slice(0, 500), ...frames].join('\n  '));
+}
+
+/**
+ * Stable code safe to show for any failure: `HARNESS_*` codes pass through, known system errors get their own code,
+ * anything else is `HARNESS_OPERATION_FAILED`. Messages are never shown (they may carry paths or private detail), but
+ * whatever is not a `HARNESS_*` code is written to the local error log with its real cause.
+ */
+export function harnessErrorCode(error: unknown): string {
+	if (error instanceof Error && /^HARNESS_[A-Z_]+$/.test(error.message)) { return error.message; }
+	const errno = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined;
+	const code = errno && Object.hasOwn(SYSTEM_ERRORS, errno) ? SYSTEM_ERRORS[errno] : 'HARNESS_OPERATION_FAILED';
+	const key = typeof error === 'object' && error !== null ? error : undefined;
+	if (errorLog && !(key && logged.has(key))) {
+		if (key) { logged.add(key); }
+		// Best effort: a failing log must not hide the failure being reported.
+		try { errorLog(code + ' \u2190 ' + errorCause(error)); } catch { /* reported below anyway */ }
+	}
+	return code;
+}
+
 const EXACT: Record<string, Hint> = {
+	HARNESS_SYSTEM_PERMISSION_DENIED: t => t('El sistema no dej\u00f3 leer o escribir un archivo o carpeta del proyecto. Suele pasar con carpetas creadas por otro programa o como administrador: revis\u00e1 sus permisos (Propiedades \u203a Seguridad). La ruta exacta qued\u00f3 en {0}.', ERROR_LOG),
+	HARNESS_SYSTEM_NOT_FOUND: t => t('Un archivo o carpeta que se necesitaba ya no existe: quiz\u00e1s se borr\u00f3 o se movi\u00f3 mientras se trabajaba. Reintent\u00e1; la ruta exacta qued\u00f3 en {0}.', ERROR_LOG),
+	HARNESS_SYSTEM_DISK_FULL: t => t('El disco est\u00e1 lleno. Liber\u00e1 espacio y reintent\u00e1.'),
+	HARNESS_SYSTEM_FILE_BUSY: t => t('Otro programa tiene abierto o bloqueado un archivo (por ejemplo el antivirus, un servidor en marcha u otra ventana). Cerralo y reintent\u00e1; cu\u00e1l es qued\u00f3 en {0}.', ERROR_LOG),
+	HARNESS_SYSTEM_TOO_MANY_OPEN_FILES: t => t('El sistema lleg\u00f3 al l\u00edmite de archivos abiertos. Cerr\u00e1 programas que no uses y reintent\u00e1.'),
+	HARNESS_SYSTEM_PATH_TOO_LONG: t => t('Una ruta del proyecto es demasiado larga para el sistema. Mov\u00e9 el proyecto a una carpeta con una ruta m\u00e1s corta y reintent\u00e1.'),
+	HARNESS_SYSTEM_READ_ONLY: t => t('El disco o la carpeta es de solo lectura. Abr\u00ed el proyecto desde una ubicaci\u00f3n donde puedas escribir.'),
+	HARNESS_SYSTEM_OUT_OF_MEMORY: t => t('La computadora se qued\u00f3 sin memoria. Cerr\u00e1 programas que no uses y reintent\u00e1.'),
+	HARNESS_SYSTEM_NETWORK: t => t('No hubo conexi\u00f3n con un servicio externo (internet, un servidor o un proveedor de IA). Revis\u00e1 tu conexi\u00f3n y reintent\u00e1.'),
 	HARNESS_CHAT_BUSY: t => t('Esper\u00e1 a que termine la respuesta en curso antes de cambiar la memoria del proyecto.'),
 	HARNESS_DECISIONS_INVALID: t => t('El registro de memoria est\u00e1 vac\u00edo o es demasiado largo. Us\u00e1 un texto de hasta 2000 caracteres.'),
 	HARNESS_DECISIONS_MISSING: t => t('Ese ID no est\u00e1 en la memoria activa del proyecto. Revis\u00e1 la lista con /memoria.'),
@@ -175,7 +240,7 @@ const EXACT: Record<string, Hint> = {
 	HARNESS_MCP_OAUTH_FAILED: t => t('No se pudo completar el inicio de sesi\u00f3n del servidor MCP. Reintent\u00e1 /mcp add con --oauth.'),
 	HARNESS_MCP_OAUTH_TIMEOUT: t => t('No volviste del navegador a tiempo. Reintent\u00e1 /mcp add con --oauth.'),
 	HARNESS_TIMEOUT: t => t('La operaci\u00f3n super\u00f3 su tiempo m\u00e1ximo. Reintent\u00e1 o acot\u00e1 el pedido.'),
-	HARNESS_OPERATION_FAILED: t => t('La conversaci\u00f3n se conserva; pod\u00e9s reintentar. Si se repite, us\u00e1 {0}.', DIAGNOSE)
+	HARNESS_OPERATION_FAILED: t => t('Ocurri\u00f3 un error inesperado. La conversaci\u00f3n se conserva; pod\u00e9s reintentar. El detalle t\u00e9cnico qued\u00f3 en {0}; si se repite, us\u00e1 {1}.', ERROR_LOG, DIAGNOSE)
 };
 
 /** Families, checked in order; the first prefix that matches decides. */

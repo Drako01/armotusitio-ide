@@ -20,6 +20,7 @@ import { globMatches, suggestRule, type PermissionSet } from './native-permissio
 import type { PermissionRequest } from './native-permissions-types.ts';
 import { SECRET_NAME } from './native-sensitive-scope.ts';
 import { redactSecrets } from './native-redact.ts';
+import { harnessErrorCode } from './native-error-catalog.ts';
 
 export interface GitToolsContext {
 	root: string;
@@ -676,6 +677,6 @@ export async function handleGitTool(context: GitToolsContext, name: string, inpu
 	} catch (error) {
 		if (error instanceof GitToolError) { return { isError: true, text: error.message }; }
 		// A missing git reports its own HARNESS_EXECUTABLE_UNAVAILABLE; anything unexpected must not be blamed on the PATH.
-		return { isError: true, text: /^HARNESS_[A-Z_]+$/.test((error as Error).message) ? (error as Error).message : 'HARNESS_OPERATION_FAILED' };
+		return { isError: true, text: harnessErrorCode(error) };
 	}
 }
