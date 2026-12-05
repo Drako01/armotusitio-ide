@@ -38,7 +38,8 @@ import { ITelemetryService } from '../../../../../platform/telemetry/common/tele
 import { TestExperimentTriggerTelemetryService } from '../../../../../platform/telemetry/test/common/experimentTriggerTestUtils.js';
 import { SessionComparisonAccessibleView, SessionsChatAccessibilityHelp } from '../../browser/sessionsChatAccessibilityHelp.js';
 import { SESSIONS_LIST_PROMOTE_NEW_CHAT_ACTION_DEFAULT, SessionsListPromoteNewChatActionContext } from '../../../../../workbench/contrib/sessions/common/contextkeys.js';
-import { SESSION_ACTIVITY_BAR_SETTING, SESSIONS_CHAT_TABS_SETTING, SESSIONS_SEND_LATER_ENABLED_SETTING, SessionsChatTabsMode } from '../../../../../workbench/contrib/sessions/common/sessionConfig.js';
+import { SESSION_ACTIVITY_BAR_SETTING, SESSIONS_CHAT_TABS_SETTING, SESSIONS_LIST_FILTER_CHIPS_SETTING, SESSIONS_LIST_INBOX_WORKSPACES_FILTER_SETTING, SESSIONS_SEND_LATER_ENABLED_SETTING, SessionsChatTabsMode } from '../../../../../workbench/contrib/sessions/common/sessionConfig.js';
+import { EVEN_SESSION_SIZES_COMMAND_ID, SESSION_GRID_DOCK_COMMANDS, SESSION_GRID_MOVE_COMMANDS, TOGGLE_MAXIMIZE_SESSION_COMMAND_ID } from '../../../../../workbench/contrib/sessions/common/sessionCommands.js';
 import { IAgentWorkbenchLayoutService } from '../../../../browser/workbench.js';
 import { AgentWorkbenchLayout, ISessionsHostLayoutService } from '../../../../../workbench/services/sessions/browser/sessionsHostLayoutService.js';
 import { CHAT_WINDOWS_ENABLED_SETTING } from '../../../chatWindow/common/chatWindows.js';
@@ -52,7 +53,7 @@ import { ITestSessionWithChat, testGridPane } from '../../../../../workbench/con
 suite('SessionsChatAccessibilityHelp', () => {
 	const store = ensureNoDisposablesAreLeakedInTestSuite();
 
-	function getHelp(configuration = new TestConfigurationService(), screenReaderOptimized = false, hidden = false): string {
+	function getHelp(configuration = new TestConfigurationService(), screenReaderOptimized = false, hidden = false, phoneLayout = false): string {
 		const instantiation = store.add(new TestInstantiationService());
 		store.add(configuration.onDidChangeConfigurationEmitter);
 		instantiation.stub(IConfigurationService, configuration);
@@ -62,7 +63,9 @@ suite('SessionsChatAccessibilityHelp', () => {
 		instantiation.stub(ISessionsPartService, new class extends mock<ISessionsPartService>() { }());
 		instantiation.stub(ISessionsService, new class extends mock<ISessionsService>() { }());
 		instantiation.stub(IAgentHostFilterService, { selectedHost: undefined });
-		instantiation.stub(IWorkbenchLayoutService, { mainContainer: mainWindow.document.createElement('div') });
+		const mainContainer = mainWindow.document.createElement('div');
+		mainContainer.classList.toggle('phone-layout', phoneLayout);
+		instantiation.stub(IWorkbenchLayoutService, { mainContainer });
 		instantiation.stub(ISessionsHostLayoutService, { agentWorkbenchLayout: AgentWorkbenchLayout.Desktop });
 		return store.add(new SessionsChatAccessibilityHelp().getProvider(instantiation)).provideContent();
 	}
@@ -93,6 +96,22 @@ suite('SessionsChatAccessibilityHelp', () => {
 			newSession: help.includes('newSession to open New Session and focus its input'),
 			triageAlgorithms: /aggregate status|last 7 days|first automatic move spotlights/.test(help),
 		}, { toggle: true, tree: true, autoAdvance: true, approvalNavigation: true, choices: true, newSession: true, triageAlgorithms: false });
+	});
+
+	test('describes the Inbox scope pickers only while a setting shows them, and otherwise the setting that does', () => {
+		const cases = [
+			{ configuration: {}, phone: false },
+			{ configuration: { [SESSIONS_LIST_INBOX_WORKSPACES_FILTER_SETTING]: true }, phone: false },
+			{ configuration: { [SESSIONS_LIST_FILTER_CHIPS_SETTING]: true }, phone: false },
+			{ configuration: { [SESSIONS_LIST_FILTER_CHIPS_SETTING]: true }, phone: true },
+		];
+		assert.deepStrictEqual(cases.map(({ configuration, phone }) => {
+			const help = getHelp(new TestConfigurationService(configuration), false, false, phone);
+			return {
+				pickers: help.includes('use Tab to reach the workspace and environment pickers above the list'),
+				enable: help.includes(`Enable ${SESSIONS_LIST_INBOX_WORKSPACES_FILTER_SETTING} to show workspace and environment pickers`),
+			};
+		}), [{ pickers: false, enable: true }, { pickers: true, enable: false }, { pickers: true, enable: false }, { pickers: false, enable: true }]);
 	});
 
 	test('only includes scheduled-message navigation when Send Later is enabled', () => {
@@ -642,16 +661,20 @@ suite('SessionsChatAccessibilityHelp', () => {
 		const sessionGridHelp = content.split('\n').find(line => line.includes('Session panes form a separate grid'));
 
 		assert.deepStrictEqual({
-			navigation: [
+			missingKeybindings: [
 				'workbench.action.navigateLeft',
 				'workbench.action.navigateRight',
 				'workbench.action.navigateUp',
 				'workbench.action.navigateDown',
-			].map(commandId => sessionGridHelp?.includes(`<keybinding:${commandId}>`)),
+				...Object.values(SESSION_GRID_MOVE_COMMANDS),
+				...Object.values(SESSION_GRID_DOCK_COMMANDS),
+				EVEN_SESSION_SIZES_COMMAND_ID,
+				TOGGLE_MAXIMIZE_SESSION_COMMAND_ID,
+			].filter(commandId => !sessionGridHelp?.includes(`<keybinding:${commandId}>`)),
 			openInGrid: content.includes('Open in Grid'),
 			splitView: content.includes('choose Split View from the Open in submenu of the session row\'s context menu'),
 			editorWindow: content.includes('choose Editor Window from the Open in submenu of its context menu in the Sessions list'),
-		}, { navigation: [true, true, true, true], openInGrid: false, splitView: true, editorWindow: true });
+		}, { missingKeybindings: [], openInGrid: false, splitView: true, editorWindow: true });
 	});
 
 	test('provides the focused Judge result as plain text and restores focus', () => {

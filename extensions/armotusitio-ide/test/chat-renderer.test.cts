@@ -29,7 +29,7 @@ test('Chat Harness webview is keyboard operable, announces phases only and rende
 		await page.focus('.provider-option[aria-checked="true"]');
 		await page.keyboard.press('ArrowLeft');
 		assert.deepEqual(await page.evaluate(() => window.sent.at(-1)), { action: 'provider', provider: 'codex' });
-		assert.deepEqual(await page.$$eval('.provider-option', nodes => nodes.map(node => node.tabIndex)), [-1, 0]);
+		assert.deepEqual(await page.$$eval('.provider-option', nodes => nodes.map(node => node.tabIndex)), [-1, 0, -1]);
 
 		// Popovers expose their state, and Escape returns focus to the control that opened them.
 		await page.click('#mcp-pill');

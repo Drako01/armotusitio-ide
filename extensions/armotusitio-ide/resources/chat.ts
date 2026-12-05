@@ -28,7 +28,16 @@ function el(tag: string, className?: string, text?: string): HTMLElement {
 	return node;
 }
 function format(template: string, ...args: string[]): string { return template.replace(/\{(\d+)\}/g, (_, index) => args[Number(index)] ?? ''); }
-function providerName(provider: string | undefined): string { return provider === 'claude' ? L.claude : L.codex; }
+function providerName(provider: string | undefined): string { return provider === 'codex+claude' ? L.collaborative : provider === 'claude' ? L.claude : L.codex; }
+/** The selector's choices; "Codex + Claude" is a mode on top of the two providers, not a third provider. */
+const PROVIDER_CHOICES = ['codex', 'claude', 'codex+claude'];
+function selectedChoice(): string { return state?.chat?.collaboration ? 'codex+claude' : state?.chat?.provider ?? 'codex'; }
+/** The mode is only as ready as its least ready provider. */
+function choiceInfo(choice: string | undefined): { status: string; version?: string } {
+	if (choice !== 'codex+claude') { return (choice && state.providers[choice]) || { status: 'unknown' }; }
+	const both = ['codex', 'claude'].map(provider => state.providers[provider] || { status: 'unknown' });
+	return both.find(info => info.status !== 'ready') ?? both[0];
+}
 const providerStatusSymbols: Record<string, string> = { ready: '\u2713', unauthenticated: '!', unavailable: '\u00d7', incompatible: '\u2260', unknown: '?', checking: '\u2026' };
 const mcpStatusSymbols: Record<string, string> = { connected: providerStatusSymbols.ready, disconnected: providerStatusSymbols.unavailable, error: providerStatusSymbols.unavailable, checking: providerStatusSymbols.checking };
 /** Simple Icons v15.0.0 (CC0); OpenAI and Claude trademarks belong to their respective owners. */
@@ -145,16 +154,18 @@ function shell(): void {
 
 	const controls = el('div', 'controls');
 	const switcher = el('div', 'provider-switch'); switcher.setAttribute('role', 'radiogroup'); switcher.setAttribute('aria-label', L.provider);
-	for (const provider of ['codex', 'claude']) {
+	for (const provider of PROVIDER_CHOICES) {
 		const button = el('button', 'provider-option') as HTMLButtonElement; button.type = 'button'; button.dataset.provider = provider; button.setAttribute('role', 'radio');
 		const status = el('span', 'provider-status'); status.setAttribute('aria-hidden', 'true');
-		button.append(providerIcon(provider), status);
+		if (provider === 'codex+claude') { button.classList.add('collaborative'); button.append(providerIcon('codex'), el('span', 'provider-plus', '+'), providerIcon('claude'), status); }
+		else { button.append(providerIcon(provider), status); }
 		button.addEventListener('click', () => api.postMessage({ action: 'provider', provider }));
 		switcher.append(button);
 	}
 	switcher.addEventListener('keydown', event => {
 		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') { return; }
-		const next = state?.chat?.provider === 'claude' ? 'codex' : 'claude';
+		const index = PROVIDER_CHOICES.indexOf(selectedChoice());
+		const next = PROVIDER_CHOICES[(index + (event.key === 'ArrowRight' ? 1 : PROVIDER_CHOICES.length - 1)) % PROVIDER_CHOICES.length];
 		api.postMessage({ action: 'provider', provider: next });
 		(switcher.querySelector('[data-provider="' + next + '"]') as HTMLElement)?.focus();
 		event.preventDefault();
@@ -430,14 +441,15 @@ function renderHeader(): void {
 	(document.getElementById('sandbox-full') as HTMLInputElement).checked = !!state.codexFullAccess;
 	(document.getElementById('sandbox-switch') as HTMLElement).hidden = state.chat?.provider !== 'codex';
 	const selected = state.chat?.provider;
-	document.getElementById('provider-identity')!.textContent = selected ? providerName(selected) : L.provider;
+	const choice = state.chat ? selectedChoice() : undefined;
+	document.getElementById('provider-identity')!.textContent = choice ? providerName(choice) : L.provider;
 	for (const button of document.querySelectorAll<HTMLButtonElement>('.provider-option')) {
-		const provider = button.dataset.provider; const info = (provider && state.providers[provider]) || { status: 'unknown' };
-		button.setAttribute('aria-checked', String(provider === selected)); button.tabIndex = provider === selected ? 0 : -1;
+		const provider = button.dataset.provider; const info = choiceInfo(provider);
+		button.setAttribute('aria-checked', String(provider === choice)); button.tabIndex = provider === choice ? 0 : -1;
 		button.disabled = !state.chat;
 		button.dataset.status = info.status;
 		button.querySelector('.provider-status')!.textContent = providerStatusSymbols[info.status] ?? '?';
-		button.title = providerName(provider) + ' \u00b7 ' + (L.providerStatus[info.status] || info.status) + (info.version ? ' \u00b7 v' + info.version : '');
+		button.title = providerName(provider) + (provider === 'codex+claude' ? ' \u00b7 ' + L.collaborativeHint : '') + ' \u00b7 ' + (L.providerStatus[info.status] || info.status) + (info.version ? ' \u00b7 v' + info.version : '');
 		button.setAttribute('aria-label', button.title);
 	}
 	renderModel(selected);
@@ -744,6 +756,19 @@ function updateRunActions(): void {
 			const discard = el('button', 'secondary', L.discardRun) as HTMLButtonElement; discard.type = 'button';
 			discard.addEventListener('click', () => api.postMessage({ action: 'discard', messageId: current.messageId }));
 			actions.append(discard);
+		}
+		const collaboration = state.chat.collaboration;
+		if (collaboration?.reviewRetryable) {
+			const review = el('button', 'approve', L.retryReview) as HTMLButtonElement; review.type = 'button';
+			review.addEventListener('click', () => { review.disabled = true; api.postMessage({ action: 'retryReview' }); });
+			actions.append(review);
+		}
+		if (collaboration?.turns.length) {
+			// Who did what, as recorded by the IDE: role, provider, state and a short result; never model prose.
+			const ledger = el('details', 'collaboration-turns'); ledger.append(el('summary', undefined, L.collaborationTurns));
+			const list = el('ol');
+			for (const turn of collaboration.turns) { list.append(el('li', undefined, (L.collaborationRoles[turn.role] || turn.role) + ' · ' + (turn.provider === 'harness' ? 'Harness' : providerName(turn.provider)) + ' · ' + turn.status + ' · ' + turn.result)); }
+			ledger.append(list); actions.append(ledger);
 		}
 		// Round trip with Inicio (AC): the same run, seen from the control center.
 		const home = el('button', 'link-button', L.openHome) as HTMLButtonElement; home.type = 'button';

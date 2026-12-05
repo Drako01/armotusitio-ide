@@ -251,7 +251,9 @@
 		"armotusitio.noditrivo",
 		"armotusitio.vestigivo",
 		"armotusitio.vinculivo",
-		"armotusitio.vivativo"
+		"armotusitio.vivativo",
+		"armotusitio.contractivo",
+		"armotusitio.persistivo"
 	],
 	"sessionsWindowAllowedExtensions": [],
 	"voiceWsUrl": "wss://falcon-caas.mai.microsoft.com/voice-code/api/v1/realtime/voice",
@@ -263,6 +265,8 @@
 		"armotusitio.noditrivo",
 		"armotusitio.vestigivo",
 		"armotusitio.vinculivo",
-		"armotusitio.vivativo"
+		"armotusitio.vivativo",
+		"armotusitio.contractivo",
+		"armotusitio.persistivo"
 	]
 }

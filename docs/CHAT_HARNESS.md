@@ -1,6 +1,6 @@
-# Chat Harness: living reference
+# Alice: living reference
 
-Readers: maintainers of `extensions/armotusitio-ide`. This is the single current description of the Chat Harness. When behavior changes, update this file in the same change. The documents listed under [Archive](#archive) are historical: they record past programs and are not kept current.
+Readers: maintainers of `extensions/armotusitio-ide`. This is the single current description of Alice, the native assistant, named Chat Harness until December 2026. When behavior changes, update this file in the same change. The documents listed under [Archive](#archive) are historical: they record past programs and are not kept current.
 
 ## Architecture
 
@@ -23,6 +23,14 @@ Shared infrastructure:
 - `runtime/provider-errors.ts`: one detector set for throttling, unknown sessions and authentication failures across Claude and Codex.
 - `chat-protocol.ts`: the action list shared by the extension and the chat webview; unknown actions and prototype-bearing payloads are dropped at the boundary.
 
+## Name and entry points
+
+Alice is the visible name only. Command, view, setting and storage ids keep the `atsHarness` / `atsIde.chat*` names, so sessions, checkpoints, history and settings from before the rename load unchanged and need no migration. `test/alice-identity.test.cts` fails if a visible text says "Chat Harness" again or if an id changes.
+
+- Title bar: `atsIde.alice` ("Abrir Alice") is contributed to the window `titleBar` menu (proposal `contribTitleBar`) and to `editor/title`, both in the `navigation` group, with `resources/alice.svg` (dark, high contrast) and `resources/alice-light.svg` (light). It focuses the surface already showing Alice (the editor panel or a side bar view), else opens the secondary side bar. It never creates a second panel or a new conversation.
+- Inicio: the request box hands the text to `ask` in `chat.ts`, the same circuit as typing in Alice, and opens Alice through `atsIde.alice`. Inicio keeps no conversation.
+- The extension's texts are Spanish only. It has no English or Portuguese bundles yet, and built-in extensions read only `package.nls.json` at build time. Translating Alice needs a localization setup for the whole extension.
+
 ## Security model
 
 Every agent command passes, in order:
@@ -44,6 +52,16 @@ Every agent command passes, in order:
 ## Verification
 
 `NativeHarness.execute` reports each persisted wave through `onProgress`; the chat card advances as gates finish, without polling. The chat orders the verification task with the failed gates of a correction first, then the gates the change can affect (`impactedGates`: project-wide gates and the gates of touched subprojects), then the rest. Gates are ordered, never skipped: the engine stops at the first failed wave, and a pass still means every gate ran. The card, the evidence and the reviewed plan revision keep the original order.
+
+## Codex + Claude mode
+
+The provider selector offers Codex, Claude Code and an explicit "Codex + Claude" mode. The mode is a flag on the conversation (`ChatConversation.collaboration`), not a third provider: accounts, models, efforts and per-workspace preferences stay per provider, and one chat session shows the whole flow.
+
+- Flow: Codex implements, the IDE runs the gates, Claude reviews read-only, Codex corrects blocking findings, the gates run again and Claude reviews again. Rounds are bounded by `MAX_CORRECTIONS` and stop when Claude repeats the same findings. The gates decide the result; a review never turns a failed run into a pass.
+- Roles are fixed: Codex is the only writer. Claude runs with the `reviewer` role, which requires `readOnly` (`--permission-mode plan`, tools `Read,Glob,Grep`, and the read-only scope check), so read-only is enforced, not just requested.
+- The reviewer receives the base commit, the diff of the change, the approved plan's steps as acceptance criteria and the gate results. Secret files (`SECRET_NAME`) are left out and secret-looking values are masked (`redactSecrets`). It never receives the conversation history, environment variables or credentials. The chat says this once when the mode is turned on.
+- `ChatRuntime.reviewWith` reviews with exactly the chosen provider and ignores `atsHarness.independentReview`. A missing, signed-out or exhausted Claude throws `HARNESS_REVIEWER_UNAVAILABLE` or `HARNESS_REVIEWER_QUOTA`: the chat names Claude, keeps Codex's verified changes, and never switches provider. "Reintentar revisión" reruns only the review (no write is repeated); blocking findings then go to Codex under the approved plan.
+- Each turn is recorded in `collaboration.turns` (role, provider, provider session id when reported, status and a short model-free result) and shown under the latest run. Cancellation uses the same `AbortSignal` as any run. Nothing in this mode pushes, merges, publishes or changes permissions.
 
 ## Result cache and storage
 

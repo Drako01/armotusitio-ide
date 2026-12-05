@@ -74,9 +74,50 @@ export function registerHome(vscode: VsCode, context: any, controller: any, proj
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${current.webview.cspSource}; style-src ${current.webview.cspSource}; script-src 'nonce-${nonce}';">
 <link rel="stylesheet" href="${uri('home.css')}"><title>ArmotuSitio IDE</title></head>
 <body><main>
-<header class="workspace-header"><img src="${uri('logo.png')}" alt="ArmotuSitio" width="24" height="24"><h1>${t('Harness')}</h1></header>
+<header class="hero">
+<div class="hero-main">
+<div class="hero-brand"><img src="${uri('logo.png')}" alt="" width="44" height="44"><div><p class="eyebrow">ArmotuSitio IDE</p><h1>${t('\u00bfQu\u00e9 construimos hoy?')}</h1></div></div>
+<p class="hero-lead">${t('Contale a Alice qu\u00e9 necesit\u00e1s. Te propone un plan, vos lo aprob\u00e1s y las pruebas del proyecto confirman el resultado.')}</p>
+<form id="ask" class="launcher" aria-label="${t('Pedido para Alice')}">
+<div id="ask-project" class="launcher-project" data-label="${t('Proyecto del pedido')}" hidden></div>
+<div class="launcher-box"><svg class="launcher-mark" aria-hidden="true" width="20" height="20" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.75 13.75 8 2.25l5.25 11.5"/><path d="M4.9 9.25h1.75M9.35 9.25h1.75"/><circle cx="8" cy="9.25" r="1.35"/></svg>
+<textarea id="ask-text" rows="2" aria-label="${t('\u00bfQu\u00e9 quer\u00e9s que haga Alice?')}" aria-describedby="ask-keys" placeholder="${t('Por ejemplo: agreg\u00e1 validaci\u00f3n al formulario de contacto')}"></textarea>
+<button id="ask-send" class="launcher-send" type="submit" title="${t('Enviar a Alice')}" aria-label="${t('Enviar a Alice')}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 16 16"><path fill="currentColor" d="M1.7 2.1a.6.6 0 0 1 .7-.1l11.5 5.5a.6.6 0 0 1 0 1.1L2.4 14a.6.6 0 0 1-.8-.7L3 8.6h5.3a.6.6 0 0 0 0-1.2H3L1.6 2.7a.6.6 0 0 1 .1-.6Z"/></svg></button></div>
+<div class="suggestions" role="group" aria-label="${t('Ideas para empezar')}">
+<button type="button" class="suggestion" data-prompt="${t('Encontr\u00e1 y correg\u00ed el error que ')}">${t('Corregir un error')}</button>
+<button type="button" class="suggestion" data-prompt="${t('Agreg\u00e1 una funci\u00f3n para ')}">${t('Agregar una funci\u00f3n')}</button>
+<button type="button" class="suggestion" data-prompt="${t('Escrib\u00ed pruebas para ')}">${t('Escribir pruebas')}</button>
+<button type="button" class="suggestion" data-prompt="${t('Explicame c\u00f3mo est\u00e1 organizado este proyecto.')}">${t('Entender el proyecto')}</button>
+</div>
+<p id="ask-keys" class="launcher-keys"><kbd>Enter</kbd> ${t('env\u00eda')} \u00b7 <kbd>Shift</kbd>+<kbd>Enter</kbd> ${t('nueva l\u00ednea')} \u00b7 ${t('Alice se abre al costado, junto a tu c\u00f3digo.')}</p>
+<p id="ask-empty" class="launcher-empty" hidden>${t('Abr\u00ed un proyecto para pedirle algo a Alice.')} <button type="button" class="ghost" data-action="open">${t('Abrir un proyecto')}</button></p>
+<p id="ask-status" class="launcher-status" role="status" data-sent="${t('Listo: Alice recibi\u00f3 tu pedido.')}"></p>
+</form>
+<button type="button" class="link-button" data-action="alice">${t('Abrir Alice sin un pedido')}</button>
+</div>
+<aside class="hero-flow" aria-labelledby="flow-title">
+<h2 id="flow-title">${t('C\u00f3mo trabaja Alice')}</h2>
+<ol>
+<li><span class="flow-step" aria-hidden="true">1</span><div><strong>${t('Ped\u00eds')}</strong><span>${t('Con tus palabras, como a una colega.')}</span></div></li>
+<li><span class="flow-step" aria-hidden="true">2</span><div><strong>${t('Planifica')}</strong><span>${t('Propone los pasos y c\u00f3mo se va a verificar.')}</span></div></li>
+<li><span class="flow-step" aria-hidden="true">3</span><div><strong>${t('Aprob\u00e1s')}</strong><span>${t('Nada cambia sin tu confirmaci\u00f3n.')}</span></div></li>
+<li><span class="flow-step done" aria-hidden="true">\u2713</span><div><strong>${t('Verifica')}</strong><span>${t('Las pruebas del proyecto deciden si qued\u00f3 bien.')}</span></div></li>
+</ol>
+</aside>
+</header>
 <p id="trust" class="notice" role="status" hidden></p>
-<form id="ask" class="ask" aria-labelledby="ask-title"><h2 id="ask-title" class="ask-title"></h2><div id="ask-project"></div><textarea id="ask-text" rows="2"></textarea><div class="ask-row"><p id="ask-hint" class="muted"></p><button id="ask-send" type="submit"></button></div></form>
+<section class="stats" aria-label="${t('Resumen de actividad')}">
+<a class="stat" href="#feed-now"><span class="stat-value" id="stat-now">0</span><span class="stat-label">${t('En curso')}</span></a>
+<a class="stat warn" href="#feed-attention"><span class="stat-value" id="stat-attention">0</span><span class="stat-label">${t('Necesitan tu atenci\u00f3n')}</span></a>
+<a class="stat ok" href="#feed-recent"><span class="stat-value" id="stat-recent">0</span><span class="stat-label">${t('Terminadas')}</span></a>
+</section>
+<section class="quick" aria-labelledby="quick-title"><h2 id="quick-title" class="section-title">${t('Accesos r\u00e1pidos')}</h2><div class="quick-grid">
+<button type="button" class="quick-card" data-action="prepare"><span class="quick-icon" aria-hidden="true">\u2726</span><strong>${t('Preparar una tarea')}</strong><span>${t('Plan con verificaciones; se ejecuta solo si lo aprob\u00e1s')}</span></button>
+<button type="button" class="quick-card" data-action="changes"><span class="quick-icon" aria-hidden="true">\u21c4</span><strong>${t('Revisar cambios')}</strong><span>${t('Ver qu\u00e9 archivos cambiaron antes de compartir')}</span></button>
+<button type="button" class="quick-card" data-action="github"><span class="quick-icon" aria-hidden="true">\u25ce</span><strong>GitHub</strong><span>${t('Pull requests y ejecuciones de Actions')}</span></button>
+<button type="button" class="quick-card" data-action="mcp"><span class="quick-icon" aria-hidden="true">\u2318</span><strong>MCP ArmotuSitio</strong><span>${t('Conectar Work Management')}</span></button>
+<button type="button" class="quick-card" data-action="theme"><span class="quick-icon" aria-hidden="true">\u25d0</span><strong>${t('Cambiar tema')}</strong><span>${t('Claro, oscuro o alto contraste')}</span></button>
+</div></section>
 <section id="feed-attention" class="feed-section attention" aria-labelledby="feed-attention-title" hidden><h2 id="feed-attention-title"></h2><ul class="feed-list"></ul></section>
 <section id="feed-now" class="feed-section" aria-labelledby="feed-now-title"><h2 id="feed-now-title"></h2><ul class="feed-list" aria-live="polite"></ul></section>
 <section id="feed-recent" class="feed-section" aria-labelledby="feed-recent-title"><h2 id="feed-recent-title"></h2><input id="feed-filter" type="search" hidden><ul class="feed-list"></ul></section>
@@ -91,7 +132,7 @@ export function registerHome(vscode: VsCode, context: any, controller: any, proj
 <button id="prepare-task" type="submit">${t('Preparar tarea')}</button><p id="task-feedback" role="status" aria-live="polite"></p></form></section>
 </details>
 <section aria-labelledby="activity-title"><div class="section-heading"><h2 id="activity-title">${t('Tus tareas')}</h2><button type="button" class="secondary icon-button" data-action="refresh" title="${t('Actualizar estado')}" aria-label="${t('Actualizar estado')}"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16"><path fill="currentColor" d="M13 2v4H9l1.5-1.5A4.5 4.5 0 1 0 12.4 9h1A5.5 5.5 0 1 1 11.2 3.8L13 2Z"/></svg></button></div><div id="workflow-runs" aria-live="polite"></div></section>
-<details class="advanced"><summary>${t('Herramientas avanzadas e integraciones')}</summary><p class="muted">${t('Tambi\u00e9n est\u00e1n en la paleta de comandos (ArmoTuSitio: …).')}</p>
+<details class="advanced"><summary>${t('Herramientas avanzadas e integraciones')}</summary><p class="muted">${t('Tambi\u00e9n est\u00e1n en la paleta de comandos (ArmoTuSitio: \u2026).')}</p>
 <section aria-labelledby="native-tools-title"><h2 id="native-tools-title">${t('Herramientas del Harness')}</h2><form id="native-tools"><label for="tool-project">${t('Proyecto')}<select id="tool-project"></select></label><label for="tool-choice">${t('\u00bfQu\u00e9 necesit\u00e1s hacer?')}<select id="tool-choice"></select></label><p id="tool-description" class="muted"></p><label id="tool-task-label" for="tool-task" hidden>${t('Identificador de la tarea')}<input id="tool-task" maxlength="100" placeholder="20261024-\u2026"></label><label id="tool-host-label" for="tool-host" hidden>${t('IA que quer\u00e9s probar')}<select id="tool-host"><option value="codex">Codex</option><option value="claude">Claude Code</option></select></label><button id="tool-run" type="submit">${t('Abrir herramienta')}</button></form><div id="tool-result" aria-live="polite"></div></section>
 <div class="toolbar"><button data-action="open">${t('Abrir un proyecto')}</button><button class="secondary" data-action="theme">${t('Cambiar tema')}</button><button class="secondary" data-action="refresh">${t('Actualizar')}</button></div>
 
@@ -114,11 +155,8 @@ export function registerHome(vscode: VsCode, context: any, controller: any, proj
 		const disposables: any[] = [];
 		disposables.push(current.webview.onDidReceiveMessage(async (message: any) => {
 			if (!message || typeof message.action !== 'string') { return; }
-			// The request field and feed actions go through the chat: one circuit, one validation, idempotent actions.
-			if (message.action === 'ask' && typeof message.text === 'string' && typeof message.folder === 'string') {
-				if (!vscode.workspace.isTrusted) { return; }
-				await chat?.ask(message.folder, message.text); return;
-			}
+			// Requests and feed actions go through Alice: one circuit, one validation, idempotent actions. Inicio has no conversation of its own.
+			if (message.action === 'ask' && typeof message.text === 'string' && typeof message.folder === 'string') { await chat?.ask(message.folder, message.text); return; }
 			if (message.action === 'act' && typeof message.id === 'string' && typeof message.command === 'string') {
 				if (await chat?.act(message.id, message.command)) { return; }
 				if (await controller.goalAct?.(message.id, message.command)) { return; }
@@ -158,7 +196,7 @@ export function registerHome(vscode: VsCode, context: any, controller: any, proj
 				return;
 			}
 			if (message.action === 'repeat') { if (typeof message.id === 'string') { await controller.repeat(message.id); } return; }
-			const commands: Record<string, string> = { changes: 'workbench.view.scm', theme: 'workbench.action.selectTheme', chat: 'atsIde.chat', mcp: 'atsIde.mcpConfigure', agent: 'atsIde.agent', context: 'atsIde.context', worktrees: 'atsIde.worktrees', github: 'atsIde.github', n8n: 'atsIde.n8n', plan: 'atsHarness.reviewPlan', cancel: 'atsHarness.cancelTask', clear: 'atsHarness.clearHistory' };
+			const commands: Record<string, string> = { changes: 'workbench.view.scm', theme: 'workbench.action.selectTheme', chat: 'atsIde.chat', alice: 'atsIde.alice', mcp: 'atsIde.mcpConfigure', agent: 'atsIde.agent', context: 'atsIde.context', worktrees: 'atsIde.worktrees', github: 'atsIde.github', n8n: 'atsIde.n8n', plan: 'atsHarness.reviewPlan', cancel: 'atsHarness.cancelTask', clear: 'atsHarness.clearHistory' };
 			if (Object.hasOwn(commands, message.action)) { await vscode.commands.executeCommand(commands[message.action]); }
 		}));
 		disposables.push(current.onDidDispose(() => { panel = undefined; for (const disposable of disposables) { disposable.dispose(); } }));

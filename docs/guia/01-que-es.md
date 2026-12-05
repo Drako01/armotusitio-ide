@@ -8,7 +8,7 @@ ArmoTuSitio IDE es un editor de código basado en **Code - OSS** (el código abi
 
 | Función | Para qué sirve |
 |---|---|
-| **Chat Harness** | Conversar con **Claude Code** o **Codex** sobre tu proyecto. La IA puede leer, editar, correr comandos y usar git, siempre bajo los permisos que vos aprobás. |
+| **Alice** | Conversar con **Claude Code** o **Codex** sobre tu proyecto. La IA puede leer, editar, correr comandos y usar git, siempre bajo los permisos que vos aprobás. |
 | **Harness nativo** | Ejecutar tareas y verificaciones (tests, lint, typecheck) del proyecto con historial, cancelación y evidencias, aunque el proyecto no tenga su propio Harness. |
 | **Permisos** | Cada acción sensible muestra una tarjeta con qué se va a hacer, dónde, el riesgo y por cuánto tiempo vale tu permiso. |
 | **Work Management (MCP)** | Consultar y gestionar proyectos y tareas de ArmoTuSitio desde el chat, con tu clave de agente. |

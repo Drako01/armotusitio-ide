@@ -8,6 +8,7 @@ import * as path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { processAlive, safeStorage, withFileLock, writeDurable } from './native-durable-fs.ts';
 import type { NativeProvider } from './native-providers.ts';
+import type { RunFileChange } from './native-run-diff.ts';
 
 export type ChatRole = 'user' | 'assistant' | 'notice' | 'run';
 export type RunStatus = 'passed' | 'failed' | 'cancelled' | 'timeout';
@@ -106,7 +107,27 @@ export interface ChatConversation {
 	conversationId?: string;
 	/** Requests waiting for the user's decision after a failure or an interruption (JUN-011). */
 	suspended?: SuspendedIntent[];
+	/** Present only in the explicit "Codex + Claude" mode: Codex implements and corrects, Claude reviews read-only. */
+	collaboration?: ChatCollaboration;
 }
+/** Who did what in a collaborative run. The tests decide the result; a turn only records what each side reported. */
+export interface CollaborationTurn {
+	at: string;
+	role: 'implementer' | 'reviewer' | 'corrector' | 'validation';
+	provider: NativeProvider | 'harness';
+	/** The provider's own session id when it reported one. */
+	sessionId?: string;
+	status: string;
+	/** Short, model-free summary: an outcome kind, gate counts or finding counts. */
+	result: string;
+}
+export interface ChatCollaboration {
+	turns: CollaborationTurn[];
+	/** A review that could not run; retrying it repeats no write. */
+	pendingReview?: { plan: ChatPlan; files: RunFileChange[] };
+}
+export const MAX_COLLABORATION_TURNS = 60;
+const COLLABORATION_ROLES: readonly string[] = ['implementer', 'reviewer', 'corrector', 'validation'];
 /** Project facts the assistant may rely on; digests prove what was referenced, never grant permissions. */
 export interface ChatProjectContext {
 	root: string;
@@ -394,10 +415,13 @@ const taskName = (plan: ChatPlan): string => plan.version === DIRECT_PLAN_VERSIO
  * Independent review of a verified change (read only). The reviewer contract is the goal team's, so the chat and the
  * goals review with the same criteria and the same `harness-review` block.
  */
-export function buildReviewInstruction(plan: ChatPlan, files: readonly string[], reviewerContract: string): string {
+export function buildReviewInstruction(plan: ChatPlan, files: readonly string[], reviewerContract: string, evidence?: readonly GateSummary[]): string {
 	return [
 		'Independent review of the change made for ' + taskName(plan) + '. You did not write it. The gates already passed; judge what they cannot.',
 		plan.summary ? 'What was asked:\n' + plan.summary : '',
+		// The approved plan is the acceptance criteria; the reviewer gets it and the evidence, never the conversation history.
+		evidence ? 'Acceptance criteria (the approved plan):\n' + plan.steps.map(step => '- ' + step).join('\n') : '',
+		evidence?.length ? 'Verification evidence (measured by the IDE):\n' + evidence.map(gate => '- ' + gate.id + ': ' + gate.status).join('\n') : '',
 		'Files changed:\n' + files.map(file => '- ' + file).join('\n'),
 		'Read those files and the project rules. Mark as blocking only real defects: wrong behavior, a security problem, duplicated logic, a broken project rule or missing tests for the new behavior. Style preferences are suggestions.',
 		reviewerContract
@@ -484,6 +508,16 @@ function validSuspended(value: SuspendedIntent[] | undefined): boolean {
 		typeof entry.id === 'string' && /^[a-f0-9]{8,32}$/.test(entry.id) && typeof entry.text === 'string' && !!entry.text && entry.text.length <= MAX_USER_MESSAGE_CHARS &&
 		['ask', 'act'].includes(entry.mode) && typeof entry.at === 'string' && Number.isFinite(Date.parse(entry.at)) && SUSPEND_REASONS.includes(entry.reason) &&
 		(entry.attachments === undefined || typeof entry.attachments === 'boolean') && (entry.pid === undefined || (Number.isSafeInteger(entry.pid) && entry.pid > 0))));
+}
+
+function validCollaboration(value: ChatCollaboration | undefined): boolean {
+	if (value === undefined) { return true; }
+	const pending = value?.pendingReview;
+	return !!value && typeof value === 'object' && Array.isArray(value.turns) && value.turns.length <= MAX_COLLABORATION_TURNS && value.turns.every(turn => !!turn && typeof turn === 'object' &&
+		typeof turn.at === 'string' && Number.isFinite(Date.parse(turn.at)) && COLLABORATION_ROLES.includes(turn.role) && (turn.provider === 'harness' || PROVIDERS.includes(turn.provider)) &&
+		(turn.sessionId === undefined || (typeof turn.sessionId === 'string' && turn.sessionId.length <= 128)) && typeof turn.status === 'string' && turn.status.length <= 32 && typeof turn.result === 'string' && turn.result.length <= 240) &&
+		(pending === undefined || (!!pending && !!pending.plan && Number.isSafeInteger(pending.plan.version) && pending.plan.digest === chatPlanDigest(pending.plan) && Array.isArray(pending.files) && pending.files.length <= 500 &&
+			pending.files.every(file => !!file && typeof file.path === 'string' && file.path.length <= 1024 && ['added', 'modified', 'deleted'].includes(file.change) && typeof file.preexisting === 'boolean')));
 }
 
 /**
@@ -576,7 +610,11 @@ export class ChatStore {
 		const conversationId = options.replace ? conversation.conversationId : stored?.value.conversationId ?? conversation.conversationId;
 		// Suspended requests follow the pending rule: another live window keeps its own, this window's list is authoritative for itself.
 		const suspended = options.replace ? conversation.suspended ?? [] : [...(stored?.value.suspended ?? []).filter(entry => entry.pid !== process.pid && !!entry.pid && processAlive(entry.pid)), ...(conversation.suspended ?? [])].slice(-MAX_SUSPENDED);
-		const value: ChatConversation = { schemaVersion: 1, provider: conversation.provider, messages, ...(memory ? { memory } : {}), ...(pending.length ? { pending } : {}), ...(conversationId ? { conversationId } : {}), ...(suspended.length ? { suspended } : {}) };
+		const value: ChatConversation = {
+			schemaVersion: 1, provider: conversation.provider, messages, ...(memory ? { memory } : {}), ...(pending.length ? { pending } : {}), ...(conversationId ? { conversationId } : {}), ...(suspended.length ? { suspended } : {}),
+			// The mode and its ledger belong to the conversation this window shows; a new conversation keeps the chosen mode.
+			...(conversation.collaboration ? { collaboration: { ...conversation.collaboration, turns: conversation.collaboration.turns.slice(-MAX_COLLABORATION_TURNS) } } : {})
+		};
 		const raw = JSON.stringify(value);
 		// Nothing persistent changed (a re-render, a repeated save): the file already holds exactly this (audit P13).
 		if (!stored || digestOf(raw) !== digestOf(stored.raw)) { await writeDurable(this.file, value, false, MAX_STATE_BYTES); }
@@ -604,7 +642,7 @@ export class ChatStore {
 		// Earlier builds of this branch stored one marker object instead of a list.
 		if (value?.pending && !Array.isArray(value.pending)) { value.pending = [value.pending as unknown as PendingOperation]; }
 		if (value?.schemaVersion !== 1 || !PROVIDERS.includes(value.provider) || !Array.isArray(value.messages) ||
-			value.messages.length > MAX_MESSAGES || !value.messages.every(validMessage) || !validPending(value.pending) || !validSuspended(value.suspended) || (value.memory !== undefined && !validMemory(value.memory)) ||
+			value.messages.length > MAX_MESSAGES || !value.messages.every(validMessage) || !validPending(value.pending) || !validSuspended(value.suspended) || !validCollaboration(value.collaboration) || (value.memory !== undefined && !validMemory(value.memory)) ||
 			(value.conversationId !== undefined && !/^[a-f0-9-]{8,64}$/.test(value.conversationId))) { throw Error('HARNESS_CHAT_STATE_INVALID'); }
 		return { raw, value };
 	}

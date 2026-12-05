@@ -1,14 +1,14 @@
-# 10. Comparativa: Claude, Codex y Chat Harness
+# 10. Comparativa: Claude, Codex y Alice
 
-[← Anterior: Permisos](09-permisos.md) · [Índice](../../README.md#índice) · [Chat Harness](04-chat-harness.md)
+[← Anterior: Permisos](09-permisos.md) · [Índice](../../README.md#índice) · [Alice](04-chat-harness.md)
 
-Comparación de la experiencia de uso del Chat Harness con el chat de Claude Code y el de Codex, función por función. Sirve de referencia para saber qué podés hacer desde el IDE igual que si usaras Claude o Codex directamente.
+Comparación de la experiencia de uso de Alice con el chat de Claude Code y el de Codex, función por función. Sirve de referencia para saber qué podés hacer desde el IDE igual que si usaras Claude o Codex directamente.
 
 Estado a la versión 1.147.0 r3. ✅ igual o mejor · ⚠️ parcial · ❌ falta.
 
 ## Elegir con qué trabajar
 
-| Función | Claude Code | Codex | Chat Harness |
+| Función | Claude Code | Codex | Alice |
 |---|---|---|---|
 | Elegir la IA (Claude o Codex) | Solo Claude | Solo Codex | ✅ Las dos, con un clic en la cabecera |
 | Elegir modelo | Sí | Sí | ✅ Debajo del cuadro de texto |
@@ -18,7 +18,7 @@ Estado a la versión 1.147.0 r3. ✅ igual o mejor · ⚠️ parcial · ❌ falt
 
 ## Escribir y conversar
 
-| Función | Claude Code | Codex | Chat Harness |
+| Función | Claude Code | Codex | Alice |
 |---|---|---|---|
 | Mencionar archivos con `@` | Sí | Sí | ✅ |
 | Comandos con `/` | Sí | Sí | ✅ (`/ayuda` los lista) |
@@ -34,7 +34,7 @@ Estado a la versión 1.147.0 r3. ✅ igual o mejor · ⚠️ parcial · ❌ falt
 
 ## Conversaciones largas
 
-| Función | Claude Code | Codex | Chat Harness |
+| Función | Claude Code | Codex | Alice |
 |---|---|---|---|
 | Usa toda la memoria de trabajo del modelo | Sí | Sí | ✅ Con el modo automático (predeterminado), la sesión vive en Claude o Codex con toda su capacidad |
 | Ver cuánto espacio queda | Sí | Sí | ✅ «Espacio usado», con los números que informa la IA |
@@ -43,7 +43,7 @@ Estado a la versión 1.147.0 r3. ✅ igual o mejor · ⚠️ parcial · ❌ falt
 
 ## Mientras la IA trabaja
 
-| Función | Claude Code | Codex | Chat Harness |
+| Función | Claude Code | Codex | Alice |
 |---|---|---|---|
 | Lista de tareas de la IA, tachando lo hecho | Sí | Sí | ✅ «Plan del agente» |
 | Ver cada paso (archivos leídos, comandos) | Sí | Sí | ✅ |
@@ -53,7 +53,7 @@ Estado a la versión 1.147.0 r3. ✅ igual o mejor · ⚠️ parcial · ❌ falt
 
 ## Después de cada cambio
 
-| Función | Claude Code | Codex | Chat Harness |
+| Función | Claude Code | Codex | Alice |
 |---|---|---|---|
 | Ver el cambio de cada archivo dentro del chat | Sí | Sí | ✅ «Mostrar cambios» |
 | Abrir la comparación completa en el editor | Sí | Sí | ✅ «Abrir en el editor» |
@@ -64,7 +64,7 @@ Estado a la versión 1.147.0 r3. ✅ igual o mejor · ⚠️ parcial · ❌ falt
 
 ## Lo que todavía falta
 
-| Función | Claude Code | Codex | Chat Harness |
+| Función | Claude Code | Codex | Alice |
 |---|---|---|---|
 | Varias conversaciones trabajando a la vez en el mismo proyecto | Sí | Sí | ❌ Hay una conversación activa por proyecto. Se puede cambiar entre conversaciones guardadas, pero no tener dos trabajando al mismo tiempo: hoy el IDE deja un solo escritor por proyecto para que dos agentes no editen los mismos archivos a la vez. Para hacerlo bien hace falta coordinar qué conversación escribe y cuál solo lee. |
 
