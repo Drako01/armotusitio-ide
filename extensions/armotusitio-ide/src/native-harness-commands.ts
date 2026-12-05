@@ -482,7 +482,7 @@ export function registerHarnessCommands(deps: HarnessCommandDeps): void {
 			if (!checkpoints.length) { vscode.window.showInformationMessage(vscode.l10n.t('No hay checkpoints granulares seguros disponibles.')); return; }
 			const selected = await vscode.window.showQuickPick(checkpoints.map(item => ({
 				label: item.stepId.slice(0, 64), description: item.kind + ' \u00b7 ' + item.files.length + ' archivos \u00b7 ' + item.at + (item.turnId ? ' \u00b7 turno ' + item.turnId.slice(0, 8) + ' #' + String(item.sequence ?? 1) : ''), checkpoint: item
-			})), { title: 'Restaurar una herramienta del Chat Harness' });
+			})), { title: 'Restaurar una herramienta de Alice' });
 			if (!selected) { return; }
 			const outcome = await restoreToolCheckpoint(chosen.folder, root, selected.checkpoint.id);
 			if (outcome) { void vscode.window.showInformationMessage(vscode.l10n.t('Checkpoint: {0} restaurados; {1} preservados por conflicto.', String(outcome.restored.length), String(outcome.skipped.length))); }

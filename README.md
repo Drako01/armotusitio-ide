@@ -5,7 +5,7 @@
 <h1 align="center">ArmoTuSitio IDE</h1>
 
 <p align="center">
-  Editor basado en Code - OSS, con Chat Harness y agentes Claude Code / Codex
+  Editor basado en Code - OSS, con Alice y agentes Claude Code / Codex
   sujetos a permisos explícitos y verificaciones del proyecto.
 </p>
 
@@ -24,14 +24,14 @@ Este fork conserva los avisos y la licencia MIT de [Microsoft Code - OSS](https:
 1. Instalá la versión publicada desde [Releases](https://github.com/Drako01/armotusitio-ide/releases/latest).
 2. Instalá e iniciá sesión en **Codex CLI** o **Claude Code** de forma local.
    El IDE no ofrece credenciales ni ejecuta proveedores sin tu acción.
-3. Abrí una carpeta confiable y ejecutá **ArmoTuSitio: Chat Harness**
+3. Abrí una carpeta confiable y ejecutá **ArmoTuSitio: Abrir Alice** (o el icono de Alice en la barra superior)
    desde `Ctrl+Shift+P`. También podés usar el panel lateral o `@harness`.
 
 La rama de trabajo del [PR #86](https://github.com/Drako01/armotusitio-ide/pull/86)
 incorpora el upgrade de Code - OSS a 1.146.0 y el alcance resumido abajo.
 **Es código en revisión, no una release instalada ni evidencia de aprobación.**
 
-## Chat Harness: funciones y límites
+## Alice: funciones y límites
 
 | Área | Capacidad incorporada al PR #86 | Verificación pendiente |
 |---|---|---|
@@ -98,7 +98,7 @@ próximo paso sugerido.
 
 Después de herramientas secuenciales que producen cambios medibles, el IDE
 puede conservar hasta 24 snapshots privados, con límites de archivos y bytes.
-**ArmoTuSitio: Restaurar checkpoint de herramienta del Chat Harness** permite
+**ArmoTuSitio: Restaurar checkpoint de herramienta de Alice** permite
 revisarlos y restaurar bajo confirmación, fence de escritura y comparación de
 huellas. Cada registro indica el turno y el orden de la herramienta que lo produjo,
 y la lista muestra primero los más recientes. Si un humano editó el resultado o
@@ -127,10 +127,10 @@ limitan los datos y rechazan solicitudes privilegiadas iniciadas por el servidor
 | [Introducción](docs/guia/01-que-es.md) | Producto, alcance y principios |
 | [Instalación](docs/guia/02-instalacion.md) | Plataformas, actualizaciones |
 | [Primeros pasos](docs/guia/03-primeros-pasos.md) | Primer proyecto y verificación |
-| [Chat Harness](docs/guia/04-chat-harness.md) | Modos, permisos y comandos |
+| [Alice](docs/guia/04-chat-harness.md) | Modos, permisos y comandos |
 | [Configuración](docs/guia/05-configuracion.md) | Preferencias y seguridad |
 | [Configurar permisos](docs/guia/09-permisos.md) | Reglas para git, pull requests y CLI externos |
-| [Comparativa de chats](docs/guia/10-comparativa-chats.md) | Chat Harness frente a Claude Code y Codex, función por función |
+| [Comparativa de chats](docs/guia/10-comparativa-chats.md) | Alice frente a Claude Code y Codex, función por función |
 | [Desarrollo](docs/guia/06-desarrollo.md) | Build, tests y tooling |
 | [Releases](docs/guia/07-releases.md) | Publicación protegida |
 | [Referencia de la extensión](extensions/armotusitio-ide/README.md) | API, integración y comandos |

@@ -89,11 +89,11 @@ test('native chat participant dispatches explicit slash commands as escaped text
 });
 
 
-test('free text in the command participant points to Chat Harness and never opens Home', async () => {
+test('free text in the command participant points to Alice and never opens Home', async () => {
 	const h = harness(); h.enable(false);
 	h.controller.openTask = async text => { h.calls.push(['prepare', text]); };
 	h.controller.nativeProjects = async () => [{ name: 'Generic', tasks: [{ title: 'Local verification', status: 'passed' }] }];
-	assert.match(await h.handle('Corregir el formulario'), /Chat Harness/);
+	assert.match(await h.handle('Corregir el formulario'), /Alice/);
 	assert.match(await h.handle('estado'), /Generic: Local verification.*Completada/);
 	assert.match(await h.handle('comandos'), /Generic/);
 	assert.match(await h.handle('proyectos'), /opcional/);
@@ -201,15 +201,15 @@ async function panelFixture(replies, providerStatus = { claude: 'authenticated',
 		return { ...last, chat: last.chat && { ...last.chat, messages: last.chat.messages ?? messages } };
 	};
 	const cleanup = async () => { context.subscriptions.forEach(item => item.dispose()); await fsp.rm(storage, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); };
-	const openSidebar = async () => {
+	const openSidebar = async (view = {}) => {
 		const posted = [];
 		let receive;
-		const sidebar = { onDidDispose: noop, webview: { cspSource: 'csp', asWebviewUri: value => value, onDidReceiveMessage: fn => { receive = fn; return noop(); }, postMessage: async value => { posted.push(JSON.parse(JSON.stringify(value))); return true; } } };
+		const sidebar = { ...view, onDidDispose: noop, webview: { cspSource: 'csp', asWebviewUri: value => value, onDidReceiveMessage: fn => { receive = fn; return noop(); }, postMessage: async value => { posted.push(JSON.parse(JSON.stringify(value))); return true; } } };
 		sidebarProvider.resolveWebviewView(sidebar);
 		await receive({ action: 'ready' });
 		return { receive, posted };
 	};
-	return { receive, state, posted, calls, executed, instructions, approvals, root, settings, cleanup, openSidebar, workspace: vscode.workspace, participant: (prompt, stream, token, command) => participantHandler({ prompt, command }, {}, stream, token) };
+	return { receive, state, posted, calls, executed, instructions, approvals, commands, panel, root, settings, cleanup, openSidebar, workspace: vscode.workspace, participant: (prompt, stream, token, command) => participantHandler({ prompt, command }, {}, stream, token) };
 }
 
 test('Chat Harness panel: converse, revise, approve and follow execution without leaving the chat', async () => {
@@ -677,5 +677,19 @@ test('a completed participant turn never streams or cancels a later queued panel
 		assert.deepEqual({ laterStarted, laterAborted, response: response.responses }, { laterStarted: true, laterAborted: false, response: ['first answer'] });
 		completeSecond();
 		for (let count = 0; count < 100 && f.state().chat.activity; count++) { await new Promise(resolve => setTimeout(resolve, 5)); }
+	} finally { await f.cleanup(); }
+});
+
+test('the Alice title bar button focuses the surface already showing Alice and never opens a second one or a new conversation', async () => {
+	const f = await panelFixture(['Hola']);
+	try {
+		let reveals = 0;
+		f.panel.reveal = () => { reveals++; };
+		await f.receive({ action: 'send', text: 'Hola' });
+		const before = f.state().chat.messages.length;
+		await f.commands.get('atsIde.alice')();
+		await f.openSidebar({ visible: true, viewType: 'atsHarness.chat' });
+		await f.commands.get('atsIde.alice')();
+		assert.deepEqual({ reveals, focused: f.executed.filter(args => String(args[0]).endsWith('.focus')), messages: f.state().chat.messages.length }, { reveals: 1, focused: [['atsHarness.chat.focus']], messages: before });
 	} finally { await f.cleanup(); }
 });

@@ -1,6 +1,6 @@
-# Chat Harness: living reference
+# Alice: living reference
 
-Readers: maintainers of `extensions/armotusitio-ide`. This is the single current description of the Chat Harness. When behavior changes, update this file in the same change. The documents listed under [Archive](#archive) are historical: they record past programs and are not kept current.
+Readers: maintainers of `extensions/armotusitio-ide`. This is the single current description of Alice, the native assistant, named Chat Harness until December 2026. When behavior changes, update this file in the same change. The documents listed under [Archive](#archive) are historical: they record past programs and are not kept current.
 
 ## Architecture
 
@@ -22,6 +22,14 @@ Shared infrastructure:
 - `native-durable-fs.ts`: fsync and rename writes, process liveness, and the heartbeat file lock (`withFileLock`) used by the chat store and the install lock.
 - `runtime/provider-errors.ts`: one detector set for throttling, unknown sessions and authentication failures across Claude and Codex.
 - `chat-protocol.ts`: the action list shared by the extension and the chat webview; unknown actions and prototype-bearing payloads are dropped at the boundary.
+
+## Name and entry points
+
+Alice is the visible name only. Command, view, setting and storage ids keep the `atsHarness` / `atsIde.chat*` names, so sessions, checkpoints, history and settings from before the rename load unchanged and need no migration. `test/alice-identity.test.cts` fails if a visible text says "Chat Harness" again or if an id changes.
+
+- Title bar: `atsIde.alice` ("Abrir Alice") is contributed to the window `titleBar` menu (proposal `contribTitleBar`) and to `editor/title`, both in the `navigation` group, with `resources/alice.svg` (dark, high contrast) and `resources/alice-light.svg` (light). It focuses the surface already showing Alice (the editor panel or a side bar view), else opens the secondary side bar. It never creates a second panel or a new conversation.
+- Inicio: the request box hands the text to `ask` in `chat.ts`, the same circuit as typing in Alice, and opens Alice through `atsIde.alice`. Inicio keeps no conversation.
+- The extension's texts are Spanish only. It has no English or Portuguese bundles yet, and built-in extensions read only `package.nls.json` at build time. Translating Alice needs a localization setup for the whole extension.
 
 ## Security model
 
