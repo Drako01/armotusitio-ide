@@ -39,7 +39,9 @@
 		"armotusitio.noditrivo",
 		"armotusitio.vestigivo",
 		"armotusitio.vinculivo",
-		"armotusitio.vivativo"
+		"armotusitio.vivativo",
+		"armotusitio.contractivo",
+		"armotusitio.persistivo"
 	],
 	"autoUpdateBuiltinExtensionsByDefault": [
 		"armotusitio.orquestivo",
@@ -49,6 +51,8 @@
 		"armotusitio.noditrivo",
 		"armotusitio.vestigivo",
 		"armotusitio.vinculivo",
-		"armotusitio.vivativo"
+		"armotusitio.vivativo",
+		"armotusitio.contractivo",
+		"armotusitio.persistivo"
 	]
 }
