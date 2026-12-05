@@ -5,7 +5,7 @@
 /**
  * Bounded, symlink-safe sensitive-file integrity scan. Never persists file contents.
  * Git decides what is project content, so each project's own `.gitignore` defines its noise. Trees too large or deep
- * to walk are reported as `unscanned` instead of aborting: the scan only backs read-only turns that are already sandboxed.
+ * to walk, or that cannot be read, are reported as `unscanned` instead of aborting: the scan only backs read-only turns that are already sandboxed.
  */
 import * as fs from 'node:fs/promises';
 import * as path from 'node:path';
@@ -45,6 +45,8 @@ interface ScanState {
 
 /** Leading folders of a relative path, e.g. `apps/api` or `.harness/runtime/output`. */
 const leadingFolders = (relative: string, segments: number): string => relative.split('/').slice(0, segments).join('/');
+/** The tree a folder that could not be walked is reported under: its first two folders, or `.` for the project root. */
+const treeOf = (relative: string): string => leadingFolders(relative, 2) || '.';
 
 const isSkippedDirectory = (relative: string): boolean =>
 	relative.split('/').some(name => SKIP_DIRS.has(name)) || SKIP_PATHS.some(skipped => relative === skipped || relative.startsWith(skipped + '/'));
@@ -63,12 +65,15 @@ async function walk(root: string, start: string, state: ScanState): Promise<void
 	while (queue.length) {
 		const relative = queue.shift()!;
 		if (++treeDirectories > MAX_DIRECTORIES_PER_TREE || ++state.directories > MAX_DIRECTORIES) {
-			for (const pending of [relative, ...queue]) { state.unscanned.add(leadingFolders(pending, 2) || '.'); }
+			for (const pending of [relative, ...queue]) { state.unscanned.add(treeOf(pending)); }
 			return;
 		}
 		let entries;
 		try { entries = await fs.readdir(path.join(root, relative), { withFileTypes: true }); } catch (error) {
-			if ((error as NodeJS.ErrnoException).code === 'ENOENT') { continue; }
+			const code = (error as NodeJS.ErrnoException).code;
+			if (code === 'ENOENT') { continue; }
+			// A folder the user cannot read (for example one another tool locked with its own ACL) is reported, not fatal.
+			if (code === 'EPERM' || code === 'EACCES') { state.unscanned.add(treeOf(relative)); continue; }
 			throw error;
 		}
 		for (const entry of entries) {
