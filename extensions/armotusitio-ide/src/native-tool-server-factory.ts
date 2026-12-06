@@ -25,6 +25,7 @@ import { repoFingerprint } from './native-git-tools.ts';
 import { projectPermissionsDigest } from './native-run-integrity.ts';
 import { runEditorTool } from './native-editor-tools.ts';
 import { createUserMcpBridge } from './native-user-mcp.ts';
+import { windowExtensionServers } from './native-extension-mcp.ts';
 import { loadAgentProfiles } from './native-agent-profiles.ts';
 import { createDelegationBroker } from './native-agent-delegation.ts';
 import { resolveNodeRuntime } from './native-runtime.ts';
@@ -141,7 +142,13 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 			const input = (params ?? {}) as { name?: string; input?: Record<string, unknown>; command?: string; args?: string[]; cwd?: string };
 			if (method === 'editor' && typeof input.name === 'string') { return runEditorTool({ root, backend: editorBackend, inScope }, input.name, input.input ?? {}); }
 			if (method === 'work-mcp' && typeof input.name === 'string') { return mcp.call(input.name, input.input ?? {}); }
-			if (method === 'user-mcp' && userMcp && typeof input.name === 'string') { return userMcp.call(input.name, input.input ?? {}); }
+			if (method === 'user-mcp' && userMcp && typeof input.name === 'string') {
+				// Every brokered MCP call is logged by tool and outcome; arguments and results stay out of the log.
+				const log = (outcome: string) => fs.appendFile(path.join(directory, 'logs', 'commands.jsonl'), JSON.stringify({ at: new Date().toISOString(), tool: 'mcp', name: input.name, outcome }) + '\n').catch(() => undefined);
+				await fs.mkdir(path.join(directory, 'logs'), { recursive: true, mode: 0o700 });
+				try { const result = await userMcp.call(input.name, input.input ?? {}); await log('OK'); return result; }
+				catch (error) { await log(error instanceof Error && /^HARNESS_[A-Z_]+$/.test(error.message) ? error.message : 'HARNESS_MCP_FAILED'); throw error; }
+			}
 			if (method === 'delegate-readonly' && delegation) { return delegation.call(params); }
 			if (method === 'browser' && config.browser && typeof input.name === 'string') { return runBrowserTool(browserContext, input.name, input.input ?? {}); }
 			// Only a run that can ask the user (the chat) has an approver; any other run is denied.
@@ -235,10 +242,23 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 		}
 		// Codex cannot broker arbitrary user MCP requests itself in the supported app-server protocol.
 		// Expose only schemas through ats-runner; host credentials and execution remain behind the IDE broker.
-		if (provider === 'codex' && writerTools && approve) {
+		const extensions = !approve || native || (provider === 'codex' && writerTools) // Discovery failure must not take away the runner's own tools, as with the Work Management catalog above.
+			? await windowExtensionServers(vscode, root).catch(() => undefined) : undefined;
+		if (extensions && Object.keys(extensions.tools).length) { config.extensionTools = extensions.tools; }
+		const serverEntries = async () => ({ ...await mcpServers.launchEntries(), ...extensions?.entries });
+		const readOnlyTool = (server: string, tool: string): boolean => extensions?.tools[server]?.[tool] === true;
+		if (!approve && extensions && Object.keys(extensions.entries).length) {
+			// A run nobody can be asked in (an autonomous goal) gets only the extension tools that just read, still under the project's deny rules.
+			userMcp = createUserMcpBridge({
+				cwd: root, env, entries: async () => extensions.entries, enabled: () => ensureTrust(), offer: readOnlyTool,
+				authorize: async (server, tool) => readOnlyTool(server, tool)
+					&& (await loadPermissions(root, undefined, undefined, { preset: permissionsPreset() })).decide({ kind: 'mcp', server, tool }).decision !== 'deny'
+			});
+			mcpTools.push(...await userMcp.tools());
+		} else if (provider === 'codex' && writerTools && approve) {
 			userMcp = createUserMcpBridge({
 				cwd: root, env,
-				entries: () => mcpServers.launchEntries(),
+				entries: serverEntries,
 				enabled: () => ensureTrust() && (vscode.workspace.workspaceFolders || []).some((folder: Host) =>
 					process.platform === 'win32' ? folder.uri.fsPath.toLowerCase() === root.toLowerCase() : folder.uri.fsPath === root),
 				authorize: async (server, tool, args) => {
@@ -251,7 +271,7 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 			mcpTools.push(...await userMcp.tools());
 		}
 		// User-added MCP servers only reach a native conversation that can ask the user: each of their tools goes through `approve`.
-		const userServers = native && approve ? await mcpServers.launchEntries() : {};
+		const userServers = native && approve ? await serverEntries() : {};
 		if (Object.keys(userServers).length) { config.mcpServers = Object.keys(userServers); }
 		const configFile = path.join(directory, 'runner.json');
 		await fs.writeFile(configFile, JSON.stringify(config), { mode: 0o600 });
