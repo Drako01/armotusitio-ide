@@ -1,6 +1,6 @@
 # 10. Comparativa: Claude, Codex y Lola
 
-[← Anterior: Permisos](09-permisos.md) · [Índice](../../README.md#índice) · [Lola](04-chat-harness.md)
+[← Anterior: Permisos](09-permisos.md) · [Índice](../../README.md#índice) · [Siguiente: Lola y tus extensiones →](11-extensiones.md)
 
 Comparación de la experiencia de uso de Lola con el chat de Claude Code y el de Codex, función por función. Sirve de referencia para saber qué podés hacer desde el IDE igual que si usaras Claude o Codex directamente.
 
