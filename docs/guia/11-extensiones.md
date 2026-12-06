@@ -18,6 +18,15 @@ Vale igual para **Claude** y para **Codex**, en el chat y en los objetivos.
 | Vivativo | `vivativo_list_devices` | Lista dispositivos conectados y emuladores instalados. | No |
 | Orquestivo | `orquestivo_analyze_pipelines` | Audita los archivos de CI/CD sin ejecutar nada. | No |
 | Indizivo | `indizivo_diagnose_project` | Diagnostica versiones, configuración y puertos del proyecto. | No |
+| Vestigivo | `vestigivo_analyze_evidence` | Lee los logs y trazas del proyecto y arma la línea de tiempo, con los datos sensibles ocultos. | No |
+| Vinculivo | `vinculivo_project_context` | Busca en las instrucciones, el README y los registros de decisiones del proyecto lo que sirve para la tarea. | No |
+| Contractivo | `contractivo_analyze_contract` | Lee un contrato OpenAPI del proyecto y lista sus operaciones y problemas, sin llamar a la API. | No |
+| Saturivo | `saturivo_check_scenarios` | Revisa los escenarios de prueba de carga del proyecto con las mismas reglas que Saturivo. | No |
+| Saturivo | `saturivo_compare_results` | Compara dos corridas guardadas y dice si la nueva empeoró. | No |
+| Saturivo | `saturivo_check_setup` | Revisa si están instalados k6 y Go, y sus versiones. | No |
+| Persistivo | `persistivo_analyze_migrations` | Analiza las migraciones `.sql` de una carpeta: orden, huecos y riesgos, sin conectarse a ninguna base. | No |
+| Persistivo | `persistivo_enterprise_review` | Revisa el portfolio declarado contra la política de la organización. | No |
+| Persistivo | `persistivo_enterprise_gate` | Dice si la política de la organización bloquea. | No |
 
 Cada extensión las incorpora en su próxima versión publicada. Para ver cuáles tenés hoy, escribí `/mcp` en el chat: muestra cada extensión con la cantidad de herramientas y cuántas son de solo lectura.
 
@@ -28,6 +37,10 @@ Cada extensión las incorpora en su próxima versión publicada. Para ver cuále
 - "¿Por qué no me arranca el emulador?" (Lola usa Vivativo)
 - "Auditá los workflows de GitHub Actions del proyecto." (Lola usa Orquestivo)
 - "¿Tengo bien la versión de Node para este proyecto?" (Lola usa Indizivo)
+- "¿Qué pasó en este error? Mirá los logs." (Lola usa Vestigivo)
+- "¿Qué endpoints tiene nuestro contrato de la API?" (Lola usa Contractivo)
+- "Revisá mis escenarios de carga." (Lola usa Saturivo)
+- "Analizá las migraciones de la carpeta `migrations` para PostgreSQL 16." (Lola usa Persistivo)
 
 No hace falta nombrar la extensión: Lola elige la herramienta por lo que pedís.
 
