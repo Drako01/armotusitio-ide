@@ -26,6 +26,8 @@ export interface McpCommandDeps {
 	authorize?(url: string): Promise<OAuthTokens>;
 	/** The Work Management section shown by a bare `/mcp` when that integration is connected. */
 	workManagement?(): Promise<string | undefined>;
+	/** The section about the ArmotuSitio extensions' own tools, when any extension declares them. */
+	extensions?(): Promise<string | undefined>;
 }
 
 function describe(t: Translate, server: McpServer): string {
@@ -90,8 +92,9 @@ export async function runMcpCommand(deps: McpCommandDeps, words: readonly string
 			const servers = await deps.store.list();
 			const signedOut = await deps.store.needsSignIn();
 			const work = await deps.workManagement?.();
+			const extensions = await deps.extensions?.();
 			return [servers.length ? t('Servidores MCP conectados:') + '\n' + servers.map(server => describe(t, server) + (signedOut.includes(server.name) ? '  [' + t('requiere iniciar sesi\u00f3n: /mcp remove y /mcp add --oauth') + ']' : '')).join('\n') : t('No hay servidores MCP conectados.'),
-			t('El broker del IDE admite MCP stdio, HTTP y legacy SSE con autorizaci\u00f3n por herramienta. Las solicitudes del servidor que requieran autoridad se rechazan.'), t('Agregar: /mcp add NOMBRE URL|COMANDO [--token] [--env VARIABLE] o /mcp add NOMBRE --legacy-sse URL. Quitar: /mcp remove NOMBRE. Activar o desactivar: /mcp enable|disable NOMBRE.'), ...(work ? ['', work] : [])].join('\n');
+			t('El broker del IDE admite MCP stdio, HTTP y legacy SSE con autorizaci\u00f3n por herramienta. Las solicitudes del servidor que requieran autoridad se rechazan.'), t('Agregar: /mcp add NOMBRE URL|COMANDO [--token] [--env VARIABLE] o /mcp add NOMBRE --legacy-sse URL. Quitar: /mcp remove NOMBRE. Activar o desactivar: /mcp enable|disable NOMBRE.'), ...(extensions ? ['', extensions] : []), ...(work ? ['', work] : [])].join('\n');
 		}
 		case 'add': return await add(deps, name || undefined, rest);
 		case 'remove': return name && await deps.store.remove(name.toLowerCase()) ? t('Quit\u00e9 el servidor {0} y sus credenciales.', name) : t('No encontr\u00e9 el servidor {0}.', name);

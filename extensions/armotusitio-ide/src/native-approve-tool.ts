@@ -41,6 +41,8 @@ export interface ApproveContext {
 	question?: (questions: AgentQuestion[]) => Promise<QuestionAnswers | undefined>;
 	/** Names of the user-added MCP servers wired into this run; a tool of any other server is not available. */
 	mcpServers?: readonly string[];
+	/** Declared tools of each ArmotuSitio extension server: `true` when the tool only reads (see `native-extension-mcp.ts`). */
+	extensionTools?: Readonly<Record<string, Readonly<Record<string, boolean>>>>;
 	/** Executable surfaces the user accepted (audit P02); a command that would run a changed definition asks. */
 	surfaces?: ExecSurfaceGuard;
 }
@@ -268,9 +270,12 @@ async function webFetch(context: ApproveContext, input: Record<string, unknown>)
 }
 
 async function mcpTool(context: ApproveContext, server: string, tool: string, input: Record<string, unknown>): Promise<PromptDecision> {
+	const declared = context.extensionTools?.[server];
+	// An extension server may only serve the tools its manifest declares; a read-only one runs without asking.
+	if (declared && !Object.hasOwn(declared, tool)) { return deny('POLICY_DENIED: undeclared-extension-tool'); }
 	const verdict = context.permissions.decide({ kind: 'mcp', server, tool });
 	if (verdict.decision === 'deny') { return deny('POLICY_DENIED: ' + (verdict.rule ?? 'mcp tool denied by permissions')); }
-	const denial = verdict.decision === 'allow' ? undefined
+	const denial = verdict.decision === 'allow' || declared?.[tool] ? undefined
 		: await settleVerdict(context, { verdict: 'ask', draft: { kind: 'mcp', title: 'Use MCP tool', rule: '', server, tool, detail: ['server: ' + server, 'tool: ' + tool, ...argumentLines(input)] } });
 	return denial ? deny(denial) : allow(input);
 }

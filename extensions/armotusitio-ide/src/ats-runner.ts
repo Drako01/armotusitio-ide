@@ -65,6 +65,8 @@ export interface RunnerConfig {
 	jobs?: boolean;
 	/** User-added MCP servers wired into this run (names only; their credentials stay in the extension). */
 	mcpServers?: string[];
+	/** Declared tools of the ArmotuSitio extension servers among `mcpServers`, `true` when read-only. */
+	extensionTools?: Record<string, Record<string, boolean>>;
 	/** IDE read-only role fallback, only in an explicitly approved writer's run. */
 	delegation?: boolean;
 	/** The agent's browser (open, read, click, type, screenshot) through the channel; every new site is approved by the user. */
@@ -390,7 +392,7 @@ export async function handleApprove(config: RunnerConfig, input: unknown, deps: 
 	if (!await permissionsUntouched(config)) { return { behavior: 'deny', message: 'POLICY_DENIED: project-permissions-changed' }; }
 	const permissions = await loadRunnerPermissions(config, deps);
 	const surfaces = surfaceGuardOf(config);
-	const decision = await decidePermissionPrompt({ root: config.root, policy: createCommandPolicy({ ...config.policy, permissions }), permissions, ask: approverOf(config, deps), question: questionerOf(config, deps), mcpServers: config.mcpServers, ...(surfaces ? { surfaces } : {}) }, input);
+	const decision = await decidePermissionPrompt({ root: config.root, policy: createCommandPolicy({ ...config.policy, permissions }), permissions, ask: approverOf(config, deps), question: questionerOf(config, deps), mcpServers: config.mcpServers, ...(config.extensionTools ? { extensionTools: config.extensionTools } : {}), ...(surfaces ? { surfaces } : {}) }, input);
 	const request = (input ?? {}) as { tool_name?: unknown };
 	await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ at: new Date().toISOString(), tool: 'approve', for: String(request.tool_name).slice(0, 60), outcome: decision.behavior === 'allow' ? 'ALLOWED' : decision.message.split('\n', 1)[0] }) + '\n').catch(() => undefined);
 	return decision;

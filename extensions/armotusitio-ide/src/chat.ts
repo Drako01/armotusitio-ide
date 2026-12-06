@@ -17,6 +17,8 @@ import { parseCodexSandbox, useCodexSandbox } from './native-codex-sandbox.ts';
 import { diagnoseProvider } from './native-provider-diagnostics.ts';
 import { listProviderModels } from './native-provider-models.ts';
 import { authorizeMcpServer } from './native-mcp-oauth.ts';
+import { describeExtensionServers, windowExtensionServers } from './native-extension-mcp.ts';
+import { recoveryHint } from './native-error-catalog.ts';
 import { validModel, validEffort } from './native-providers.ts';
 import { endpoint } from './mcp.ts';
 import { TtlCache } from './native-ttl-cache.ts';
@@ -540,7 +542,11 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			confirm: async (summary: string) => { const confirm = t('Conectar'); return await vscode.window.showWarningMessage(summary, { modal: true }, confirm) === confirm; },
 			authorize: (url: string) => authorizeMcpServer(url, controller.mcpOAuth),
 			askSecret: (prompt: string) => vscode.window.showInputBox({ title: prompt, password: true, ignoreFocusOut: true }),
-			workManagement: async () => mcp.enabled() ? handle('/mcp', new vscode.CancellationTokenSource().token) : undefined
+			workManagement: async () => mcp.enabled() ? handle('/mcp', new vscode.CancellationTokenSource().token) : undefined,
+			extensions: async () => {
+				const folder = selectedFolder();
+				return folder ? describeExtensionServers(t, await windowExtensionServers(vscode, folder.uri.fsPath), code => recoveryHint(t, code)) : undefined;
+			}
 		}
 	};
 	/** Local lexical + language-server retrieval; newer input cancels each surface's previous request. */

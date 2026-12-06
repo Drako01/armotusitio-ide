@@ -111,6 +111,8 @@ export function createUserMcpBridge(options: {
 	enabled(): boolean;
 	/** The existing IDE approval broker, with live permissions and project integrity rechecked. */
 	authorize(server: string, tool: string, args: Record<string, unknown>): Promise<boolean>;
+	/** Which discovered tools are offered at all; by default every one (calls are still authorized one by one). */
+	offer?(server: string, tool: string): boolean;
 	cwd: string;
 	env: NodeJS.ProcessEnv;
 	timeoutMs?: number;
@@ -137,6 +139,7 @@ export function createUserMcpBridge(options: {
 					const catalog = await withServer(entry, { ...options, signal: stopped.signal, timeoutMs: options.timeoutMs ?? 5000 }, async rpc => validateTools(await rpc.request('tools/list', {}, options.timeoutMs ?? 5000)));
 					if (!enabled()) { return []; }
 					for (const tool of catalog) {
+						if (options.offer && !options.offer(server, tool.name)) { continue; }
 						const name = USER_MCP_TOOL_PREFIX + server + '__' + createHash('sha256').update(tool.name).digest('hex').slice(0, 12);
 						if (known.has(name) || tools.length >= MAX_TOOLS) { throw Error('HARNESS_MCP_CATALOG_INVALID'); }
 						known.set(name, { server, tool: tool.name, entry: JSON.stringify(entry) });

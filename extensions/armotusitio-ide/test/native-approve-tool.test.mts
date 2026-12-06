@@ -144,6 +144,27 @@ test('a tool of a user-added MCP server asks by default, obeys mcp rules, and an
 	} finally { await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); await fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
 });
 
+test('an extension tool runs without asking only when it just reads; changes ask, undeclared tools and deny rules are refused', async () => {
+	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-approve-ext-')));
+	const home = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-approve-ext-home-'));
+	try {
+		await addUserRule('mcp:ext-probato/probato_secret_read', 'deny', home);
+		const permissions = await loadPermissions(root, home, undefined, { preset: 'dev' });
+		const asked: string[] = [];
+		const context: ApproveContext = {
+			root, permissions, policy: createCommandPolicy({ subprojects: [], delegate: false, extras: [], permissions }), mcpServers: ['ext-probato'],
+			extensionTools: { 'ext-probato': { probato_review_branch: true, probato_secret_read: true, probato_verify_findings: false } },
+			ask: async card => { asked.push(card.detail[1]); return 'once'; }
+		};
+		const verdict = async (tool: string) => { const decision = await decidePermissionPrompt(context, { tool_name: 'mcp__ext-probato__' + tool, input: {} }); return decision.behavior === 'allow' ? 'allow' : decision.message.split('\n', 1)[0]; };
+		const results = [await verdict('probato_review_branch'), await verdict('probato_verify_findings'), await verdict('probato_secret_read'), await verdict('probato_invented')];
+		assert.deepEqual({ results, asked }, {
+			results: ['allow', 'allow', 'POLICY_DENIED: mcp:ext-probato/probato_secret_read', 'POLICY_DENIED: undeclared-extension-tool'],
+			asked: ['tool: probato_verify_findings']
+		});
+	} finally { await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); await fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+});
+
 test('WebFetch asks per host, obeys web rules, and never reaches private or non-https hosts', async () => {
 	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-approve-web-')));
 	const home = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-approve-web-home-'));
