@@ -1733,6 +1733,12 @@
 	transform: scale(1.08);
 }
 
+/* The page's tile hover would paint a darker box around the member: only its icon border lights up. */
+.monaco-workbench .part.editor > .content .gettingStartedContainer .armotusitio-family-node:hover,
+.monaco-workbench .part.editor > .content .gettingStartedContainer .armotusitio-family-node:focus-visible {
+	background: transparent;
+}
+
 .monaco-workbench .part.editor > .content .gettingStartedContainer .armotusitio-family-node:hover .armotusitio-family-name,
 .monaco-workbench .part.editor > .content .gettingStartedContainer .armotusitio-family-node:focus-visible .armotusitio-family-name {
 	color: var(--armotusitio-family-text);

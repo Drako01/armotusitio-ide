@@ -915,7 +915,8 @@ export class HarnessChatSession {
 		// start then, in order (they were written knowing a goal was running).
 		const onEnd = (summary: string): void => {
 			this.goalActive = false;
-			this.conversation.messages.push(chatMessage('notice', summary, { tone: 'info', provider }));
+			// A run outcome, not a local notice: the assistant must know how the goal ended to answer "where did it stop?".
+			this.conversation.messages.push(chatMessage('run', summary, { tone: 'info', provider }));
 			this.emit();
 			void this.persist().catch(() => undefined).then(() => {
 				if (this.activity || !this.queue.length) { return; }

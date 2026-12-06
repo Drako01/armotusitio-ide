@@ -164,15 +164,14 @@ test('the verification plan keeps test, lint and typecheck, drops build and anyt
 	});
 });
 
-test('make is a gate only when the user allows it as a command extra', async () => {
+test('a Makefile test target is a verification gate, like any development tool the IDE allows', async () => {
 	await withProject({ Makefile: 'test:\n\tpytest -q\n' }, async root => {
 		const detected = await detectProjectCommands(root);
 		const gatesWith = (extras: string[]): unknown => {
 			const policy = createCommandPolicy({ subprojects: detected.subprojects, delegate: false, extras });
 			return detectedVerificationPlan(detected, (command, args, cwd) => policy.decide(command, args, cwd))?.gates;
 		};
-		assert.equal(gatesWith([]), undefined);
-		assert.deepEqual(gatesWith(['make test']), [{ id: 'test', executable: 'make', args: ['test'], cwd: '.' }]);
+		assert.deepEqual(gatesWith([]), [{ id: 'test', executable: 'make', args: ['test'], cwd: '.' }]);
 	});
 });
 

@@ -34,12 +34,15 @@ export interface ExecSurfaceGuard {
 /** Files whose whole content defines what a task runs (task runners, build scripts, test bootstraps, package manager hooks). */
 const RUN_FILES = ['Makefile', 'makefile', 'GNUmakefile', 'justfile', 'Justfile', 'Taskfile.yml', 'Taskfile.yaml', 'conftest.py', 'noxfile.py', 'tox.ini',
 	'pyproject.toml', 'setup.py', 'build.rs', 'build.gradle', 'build.gradle.kts', 'settings.gradle', 'settings.gradle.kts', 'pom.xml', 'gradlew', 'gradlew.bat',
-	'mvnw', 'mvnw.cmd', 'Rakefile', 'Directory.Build.props', 'Directory.Build.targets', '.npmrc', '.yarnrc.yml', '.pnpmfile.cjs'];
+	'mvnw', 'mvnw.cmd', 'Rakefile', 'Directory.Build.props', 'Directory.Build.targets', '.npmrc', '.yarnrc.yml', '.pnpmfile.cjs',
+	'docker-compose.yml', 'docker-compose.yaml', 'compose.yml', 'compose.yaml', 'deno.json', 'deno.jsonc', 'bunfig.toml'];
+/** Wrapper launchers and the files that choose what they download and run (the Gradle or Maven distribution). */
+const WRAPPER_FILES = ['gradle/wrapper/gradle-wrapper.properties', 'gradle/wrapper/gradle-wrapper.jar', '.mvn/wrapper/maven-wrapper.properties', '.mvn/wrapper/maven-wrapper.jar'];
 /** Tool configurations that are themselves code, loaded by an allowed command (`vitest`, `eslint`, `pnpm build`...). */
 const RUN_CONFIG = /^(?:vitest|vite|jest|playwright|eslint|prettier|babel|webpack|rollup|svelte|astro|next|nuxt|tailwind|postcss|stylelint|commitlint|lint-staged)\.config\.[cm]?[jt]s$|^\.(?:eslintrc|prettierrc|babelrc|stylelintrc|lintstagedrc)\.[cm]?js$/i;
 /** Files an install resolves or executes. */
 const INSTALL_FILES = ['pnpm-lock.yaml', 'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'bun.lock', 'bun.lockb', 'pnpm-workspace.yaml', '.npmrc', '.yarnrc.yml',
-	'.pnpmfile.cjs', 'composer.lock', 'Gemfile', 'Gemfile.lock', 'requirements.txt', 'requirements-dev.txt', 'poetry.lock', 'uv.lock', 'Pipfile', 'Pipfile.lock', 'Cargo.lock'];
+	'.pnpmfile.cjs', 'composer.lock', 'Gemfile', 'Gemfile.lock', 'requirements.txt', 'requirements-dev.txt', 'poetry.lock', 'uv.lock', 'Pipfile', 'Pipfile.lock', 'Cargo.lock', 'pubspec.yaml', 'pubspec.lock', 'deno.lock'];
 /** JSON manifests: each kind pins only its own sections, so a version bump does not ask before `pnpm test`. */
 const MANIFEST_SECTIONS: Record<string, Record<SurfaceKind, readonly string[]>> = {
 	'package.json': {
@@ -113,6 +116,7 @@ export async function captureExecSurfaces(root: string, folders: readonly string
 		// Names come from the listing, matched without case: Windows and macOS resolve `makefile` and `Makefile` to one file.
 		const listed = (wanted: readonly string[]): string[] => names.filter(name => wanted.some(item => item.toLowerCase() === name.toLowerCase()));
 		for (const name of [...listed(RUN_FILES), ...names.filter(name => RUN_CONFIG.test(name))]) { await add('run', name); }
+		for (const name of WRAPPER_FILES) { await add('run', name); }
 		for (const name of listed(INSTALL_FILES)) { await add('install', name); }
 		for (const [manifestName, sections] of Object.entries(MANIFEST_SECTIONS)) {
 			for (const name of listed([manifestName])) {

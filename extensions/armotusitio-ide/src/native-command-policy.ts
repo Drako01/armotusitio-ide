@@ -301,7 +301,8 @@ function floor(command: string, args: readonly string[], depth = 0): PolicyDenia
 	if (SHELLS.has(name)) { return projectScript(name, args) ? 'script-file' : 'shell-operator'; }
 	if (PRIVILEGE.has(name)) { return 'privilege'; }
 	// Only by bare name: a path could point at any binary, and the approval card must show the CLI the user knows.
-	if (EXTERNAL_CLIS.has(name)) {
+	// `docker compose` on the project's own services is local development, not a call to an external service.
+	if (EXTERNAL_CLIS.has(name) && !(name === 'docker' && localCompose(args))) {
 		if (/[\\/]/.test(command)) { return 'invalid'; }
 		return informationProbe(name, args) ? undefined : externalCli(name, args);
 	}
@@ -376,6 +377,28 @@ function floor(command: string, args: readonly string[], depth = 0): PolicyDenia
 	return undefined;
 }
 
+/** `docker compose` subcommands that manage the project's own services; paths stay inside the project. */
+const COMPOSE_LOCAL = new Set(['up', 'down', 'ps', 'logs', 'build', 'pull', 'start', 'stop', 'restart', 'config', 'ls', 'images', 'top', 'version']);
+function localCompose(args: readonly string[]): boolean {
+	return args[0] === 'compose' && args.slice(1).some(arg => COMPOSE_LOCAL.has(arg)) && args.every(arg => !/^(?:[a-zA-Z]:|[\\/])|(?:^|[\\/=])\.\.(?:[\\/]|$)/.test(arg));
+}
+
+/**
+ * Development tools allowed in any project, whatever its ecosystem: executable to allowed first argument, or true for any.
+ * `adb` excludes push and pull (they reach files outside the project); inline code and installs are judged by the floor first.
+ */
+const LOCAL_DEV_TOOLS: Record<string, true | readonly string[]> = {
+	make: true, emulator: true,
+	adb: ['devices', 'install', 'install-multiple', 'uninstall', 'shell', 'logcat', 'reverse', 'forward', 'start-server', 'kill-server', 'wait-for-device', 'get-state', 'emu', 'version'],
+	flutter: ['pub', 'test', 'analyze', 'build', 'run', 'doctor', 'devices', 'emulators', 'format', 'clean', 'gen-l10n', 'create', 'drive', 'install', 'precache'],
+	dart: ['pub', 'test', 'analyze', 'format', 'run', 'fix', 'compile', 'doc'],
+	deno: ['run', 'test', 'task', 'fmt', 'lint', 'check', 'compile', 'bench', 'cache', 'info', 'doc', 'install'],
+	bun: ['run', 'test', 'install', 'build', 'x', 'pm'],
+	docker: ['compose']
+};
+/** Tools of `LOCAL_DEV_TOOLS` that talk to a device, an emulator, a container engine or a package registry. */
+const NETWORKED_DEV_TOOLS = new Set(['adb', 'emulator', 'flutter', 'dart', 'deno', 'bun', 'docker']);
+
 /** Tools the Node preset already allows by name; `npx` may start them without asking. */
 const LOCAL_NPX_TOOLS = new Set(['tsc', 'eslint', 'vitest', 'jest', 'prettier']);
 
@@ -426,7 +449,7 @@ const NETWORK_DENIALS: ReadonlySet<PolicyDenial> = new Set(['network', 'dependen
 /** A command that, once allowed or approved, needs the network to do its job (`npm install`, `gh pr view`); containment keeps its disk limits. */
 export function needsNetwork(command: string, args: readonly string[]): boolean {
 	// `gh` only exists to talk to GitHub, even for the read-only commands the floor allows.
-	if (commandName(command) === 'gh') { return true; }
+	if (commandName(command) === 'gh' || NETWORKED_DEV_TOOLS.has(commandName(command))) { return true; }
 	const verdict = floor(command, args);
 	return !!verdict && NETWORK_DENIALS.has(verdict);
 }
@@ -446,8 +469,12 @@ function allowlisted(config: CommandPolicyConfig, extras: string[][], command: s
 		const allowed = presets(project)[name];
 		return allowed === true || (!!allowed && !!sub && allowed.includes(sub));
 	});
+	const local = LOCAL_DEV_TOOLS[name];
+	// A make target that ships something still asks, like any other publish.
+	const shipping = name === 'make' && args.some(arg => /^(?:deploy|publish|release)/i.test(arg));
+	const localAllows = (local === true || (!!local && !!sub && local.includes(sub))) && (name !== 'docker' || localCompose(args)) && !shipping;
 	const extraAllows = extras.some(([executable, subcommand]) => base(executable) === name && (!subcommand || subcommand === sub));
-	return presetAllows || extraAllows ? { allowed: true, executable: command, cwd: folder, delegate: false } : { allowed: false, reason: 'not-allowed' };
+	return presetAllows || localAllows || extraAllows ? { allowed: true, executable: command, cwd: folder, delegate: false } : { allowed: false, reason: 'not-allowed' };
 }
 
 export function createCommandPolicy(config: CommandPolicyConfig): CommandPolicy {
