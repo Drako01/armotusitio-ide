@@ -49,7 +49,7 @@ test('the IDE floor rejects what no preset, project or user extra can allow', ()
 	const reasons = (target: typeof policy) => ([
 		['git', ['push']], ['git', ['commit', '-m', 'x']], ['git', ['config', '--global', 'user.name', 'x']], ['npm', ['publish']], ['pnpm', ['add', 'left-pad']],
 		['npm', ['install', 'left-pad']], ['go', ['get', 'example.com/x']], ['go', ['env', '-w', 'GOPROXY=x']], ['curl', ['https://x']], ['rm', ['-rf', '.']],
-		['node', ['-e', 'process.exit()']], ['python', ['-c', 'print(1)']], ['bash', ['-c', 'ls']], ['go', ['test', '&&', 'rm']], ['sudo', ['go']], ['docker', ['compose', 'up']],
+		['node', ['-e', 'process.exit()']], ['python', ['-c', 'print(1)']], ['bash', ['-c', 'ls']], ['go', ['test', '&&', 'rm']], ['sudo', ['go']], ['docker', ['run', 'alpine']],
 		['gh', ['pr', 'create']], ['python', ['-m', 'pip', 'install', 'x']], ['npx', ['-y', 'cowsay']]
 	] as Array<[string, string[]]>).map(([command, args]) => target.decide(command, args, 'apps/api')).map(decision => decision.allowed ? 'allowed' : decision.reason);
 	// External CLIs (curl, docker, gh) are not allowed without a way to ask the user; with one they become a question (see below).
@@ -228,6 +228,23 @@ test('provider version probes preserve delegation and permission rules without a
 	} finally { await trusted.cleanup(); await readonly.cleanup(); }
 });
 
+
+test('common development tools run in any project; docker compose stays on the project\'s own services', () => {
+	const policy = createCommandPolicy({ subprojects: [], delegate: false, extras: [] });
+	const verdict = (command: string, ...args: string[]) => { const decision = policy.decide(command, args, '.'); return decision.allowed ? 'allowed' : decision.reason; };
+	assert.deepEqual({
+		allowed: [['adb', 'install', 'app.apk'], ['adb', 'logcat'], ['emulator', '-avd', 'Pixel'], ['flutter', 'test'], ['dart', 'analyze'], ['deno', 'task', 'dev'], ['bun', 'test'], ['make', 'test'],
+		['docker', 'compose', 'up', '-d'], ['docker', 'compose', '-f', 'infra/compose.yml', 'logs']].map(([command, ...args]) => verdict(command, ...args)),
+		notAllowed: [['adb', 'pull', '/sdcard/x'], ['make', 'deploy'], ['docker', 'compose', '-f', 'C:/other/compose.yml', 'up'], ['docker', 'compose', 'exec', 'db', 'sh']].map(([command, ...args]) => verdict(command, ...args)),
+		external: [verdict('docker', 'run', 'alpine'), verdict('docker', 'compose', '-f', '../compose.yml', 'up')],
+		inline: verdict('deno', 'eval', 'Deno.exit()')
+	}, {
+		allowed: ['allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'allowed', 'allowed'],
+		notAllowed: ['not-allowed', 'not-allowed', 'external-cli', 'external-cli'],
+		external: ['external-cli', 'external-cli'],
+		inline: 'inline-code'
+	});
+});
 
 test('external CLIs ask the user, read-only gh runs directly, credentials never, and only a rule naming the CLI pre-approves it', async () => {
 	const loaded = await permissionsFor('dev', { user: { version: 1, allow: ['run:*', 'run:aws sts get-caller-identity'] } });

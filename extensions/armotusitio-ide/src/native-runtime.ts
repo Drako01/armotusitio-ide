@@ -25,7 +25,7 @@ export function usePreferredNodeRuntime(value: unknown): void {
 }
 
 /** Windows environment names are case-insensitive, including when supplied as a plain serialized object. */
-function environmentValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+export function environmentValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
 	if (process.platform !== 'win32') { return env[name]; }
 	const key = Object.keys(env).find(key => key.toLowerCase() === name.toLowerCase());
 	return key ? env[key] : undefined;
@@ -33,6 +33,21 @@ function environmentValue(env: NodeJS.ProcessEnv, name: string): string | undefi
 
 function pathDirectories(env: NodeJS.ProcessEnv): string[] {
 	return (environmentValue(env, 'PATH') || '').split(path.delimiter).map(directory => directory.trim().replace(/^"(.*)"$/, '$1')).filter(directory => path.isAbsolute(directory));
+}
+
+/**
+ * Windows: a tool installed as a batch file (`mvn.cmd`, `gradle.bat`, `composer.bat`), found on PATH the way the shell finds it.
+ * Only the command runner uses it, and it starts the file through `cmd.exe` with checked arguments.
+ */
+export async function windowsBatchCommand(executable: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+	if (process.platform !== 'win32' || /[\\/]/.test(executable)) { return undefined; }
+	for (const directory of pathDirectories(env)) {
+		for (const extension of ['.cmd', '.bat']) {
+			const canonical = await executableFile(path.join(directory, executable + extension));
+			if (canonical) { return canonical; }
+		}
+	}
+	return undefined;
 }
 
 /** Canonical executable paths avoid passing a toolchain junction back to a sandboxed child. */

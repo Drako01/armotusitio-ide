@@ -3,9 +3,9 @@
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 /**
- * The agent's browser over the Chrome DevTools Protocol: the installed Edge or Chrome, started with a new, empty profile in
- * the IDE's storage (no sign-ins, cookies, passwords or extensions of the user) and deleted when it closes. Visible, so the
- * user watches what the agent does. No dependency: Node's WebSocket and fetch speak the protocol.
+ * The agent's browser over the Chrome DevTools Protocol: the installed Edge or Chrome, started on Lola's own profile in the
+ * IDE's storage, never the user's personal one. It keeps the sign-ins the user made there, so Lola can work on those sites
+ * again. Visible, so the user watches what the agent does. No dependency: Node's WebSocket and fetch speak the protocol.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
 import * as fs from 'node:fs/promises';
@@ -116,22 +116,35 @@ const READ_SCRIPT = `(() => {
 })()`;
 const element = (ref: number, body: string): string => `(() => { const e = document.querySelector('[data-ats-ref="${ref}"]'); if (!e) { return null; } ${body} })()`;
 
-/** A running agent browser: its process, its throwaway profile and the DevTools connection to its page. */
+/** A running agent browser: its process, its profile and the DevTools connection to its page. */
 export class CdpBrowser implements BrowserBackend {
 	private readonly child: ChildProcess;
 	private readonly profile: string;
 	private readonly page: Cdp;
-	private constructor(child: ChildProcess, profile: string, page: Cdp) { this.child = child; this.profile = profile; this.page = page; }
+	/** Only a throwaway profile is deleted on close; Lola's own profile keeps its sign-ins. */
+	private readonly throwaway: boolean;
+	private constructor(child: ChildProcess, profile: string, page: Cdp, throwaway: boolean) { this.child = child; this.profile = profile; this.page = page; this.throwaway = throwaway; }
 
 	get alive(): boolean { return !this.page.closed && this.child.exitCode === null; }
 
-	/** Starts the first installed browser with a new profile under `storage`; fails with `HARNESS_BROWSER_UNAVAILABLE`. */
+	/**
+	 * Starts the first installed browser on Lola's own profile under `storage`, kept between runs so the sites the user signed
+	 * in to there stay signed in (never the user's personal browser profile). When that profile is busy (another IDE window
+	 * has it open), a throwaway profile is used for this run. Fails with `HARNESS_BROWSER_UNAVAILABLE`.
+	 */
 	static async start(storage: string, candidates = browserCandidates()): Promise<CdpBrowser> {
 		let executable: string | undefined;
 		for (const candidate of candidates) { if (await fs.access(candidate).then(() => true, () => false)) { executable = candidate; break; } }
 		if (!executable) { throw Error('HARNESS_BROWSER_UNAVAILABLE'); }
-		const profile = path.join(storage, 'agent-browser', Date.now() + '-' + randomBytes(4).toString('hex'));
+		const kept = path.join(storage, 'agent-browser', 'profile');
+		try { return await CdpBrowser.launch(executable, kept, false); }
+		catch { return CdpBrowser.launch(executable, path.join(storage, 'agent-browser', Date.now() + '-' + randomBytes(4).toString('hex')), true); }
+	}
+
+	private static async launch(executable: string, profile: string, throwaway: boolean): Promise<CdpBrowser> {
 		await fs.mkdir(profile, { recursive: true, mode: 0o700 });
+		// A port file left by an earlier run would point at a browser that is gone.
+		await fs.rm(path.join(profile, 'DevToolsActivePort'), { force: true });
 		const child = spawn(executable, browserArguments(profile), { stdio: 'ignore', windowsHide: true });
 		child.on('error', () => undefined);
 		try {
@@ -150,10 +163,10 @@ export class CdpBrowser implements BrowserBackend {
 			if (!target?.webSocketDebuggerUrl?.startsWith('ws://127.0.0.1:' + port + '/')) { throw Error('HARNESS_BROWSER_UNAVAILABLE'); }
 			const page = await Cdp.connect(target.webSocketDebuggerUrl);
 			await page.send('Page.enable');
-			return new CdpBrowser(child, profile, page);
+			return new CdpBrowser(child, profile, page, throwaway);
 		} catch (error) {
 			child.kill();
-			await fs.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
+			if (throwaway) { await fs.rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined); }
 			throw error;
 		}
 	}
@@ -221,7 +234,7 @@ export class CdpBrowser implements BrowserBackend {
 			this.child.kill();
 			await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 5000))]);
 		}
-		await fs.rm(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined);
+		if (this.throwaway) { await fs.rm(this.profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => undefined); }
 	}
 }
 

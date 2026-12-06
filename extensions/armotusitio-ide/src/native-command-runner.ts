@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
-import { resolveNativeCommand, stopProcess } from './native-runtime.ts';
+import { environmentValue, resolveNativeCommand, stopProcess, windowsBatchCommand } from './native-runtime.ts';
 import { redactSecrets, StreamingSecretRedactor } from './native-redact.ts';
 import { withNodeRuntime } from './native-toolchain-env.ts';
 import type { CommandIsolation, CommandSandbox } from './native-command-sandbox.ts';
@@ -86,6 +86,44 @@ async function projectExecutable(root: string, cwd: string, command: string): Pr
 	return canonical;
 }
 
+/** Launcher jar and main class of each Java build wrapper, relative to the folder the wrapper runs in. */
+const JAVA_WRAPPERS: Record<string, { jar: string[]; main: string; properties: (cwd: string) => string[] }> = {
+	gradlew: { jar: ['gradle', 'wrapper', 'gradle-wrapper.jar'], main: 'org.gradle.wrapper.GradleWrapperMain', properties: () => ['-Xmx64m', '-Xms64m', '-Dorg.gradle.appname=gradlew'] },
+	mvnw: { jar: ['.mvn', 'wrapper', 'maven-wrapper.jar'], main: 'org.apache.maven.wrapper.MavenWrapperMain', properties: cwd => ['-Dmaven.multiModuleProjectDirectory=' + cwd] }
+};
+
+/**
+ * `gradlew` and `mvnw` are a POSIX script (which needs its executable bit, often lost in a clone or a zip) and a Windows
+ * batch file (which needs a shell). Both only launch the wrapper's jar on Java, so the runner does that itself, on every
+ * platform: the same build, with no shell in between. `undefined` when the command is no wrapper or the project has no
+ * wrapper jar (the script then runs as is); the jar must be inside the project.
+ */
+async function javaWrapper(root: string, cwd: string, command: string, args: readonly string[], env: NodeJS.ProcessEnv): Promise<{ executable: string; args: string[]; embeddedNode: boolean } | undefined> {
+	const wrapper = JAVA_WRAPPERS[command.replace(/^\.[\\/]/, '')];
+	if (!wrapper) { return undefined; }
+	const jar = await fsp.realpath(path.join(cwd, ...wrapper.jar)).catch(() => undefined);
+	if (!jar) { return undefined; }
+	if (!jar.startsWith(root + path.sep)) { throw Error('HARNESS_EXECUTABLE_UNAVAILABLE'); }
+	const javaHome = environmentValue(env, 'JAVA_HOME');
+	const homeJava = javaHome ? await fsp.realpath(path.join(javaHome, 'bin', process.platform === 'win32' ? 'java.exe' : 'java')).catch(() => undefined) : undefined;
+	const java = homeJava ? { executable: homeJava, args: [], embeddedNode: false } : await resolveNativeCommand('java', [], env);
+	return { ...java, args: [...wrapper.properties(cwd), '-classpath', jar, wrapper.main, ...args] };
+}
+
+/** Characters `cmd.exe` expands, or that run another command when the batch file reads its arguments again: refused, never escaped. */
+const BATCH_UNSAFE = /["%!&|<>^\r\n]/;
+
+/**
+ * Node starts a batch file only through `cmd.exe` (since CVE-2024-27980). The line is built here: every part quoted, and
+ * an argument cmd would expand (`%VAR%`, `!VAR!`), break out of (`"`) or chain (`&`, `|`, `<`, `>`, `^`) is refused, so only the tool runs.
+ */
+function batchLaunch(executable: string, args: readonly string[]): { executable: string; args: string[] } {
+	const parts = [executable, ...args];
+	if (parts.some(part => BATCH_UNSAFE.test(part))) { throw Error('HARNESS_COMMAND_ARGUMENT_UNSAFE'); }
+	const cmd = path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe');
+	return { executable: cmd, args: ['/d', '/s', '/c', '"' + parts.map(part => '"' + part + '"').join(' ') + '"'] };
+}
+
 /**
  * A project Harness that refused a delegated command before running it: its own allowlist or shell heuristics (`pnpm exec`
  * read as `exec`), or a preflight it requires from its own agents. Only the refusal line itself, with nothing else printed.
@@ -117,9 +155,15 @@ async function runOnce(request: CommandRequest, createLog: (file: string) => fs.
 	if (request.delegateEntry) {
 		resolved = await resolveNativeCommand('node', [request.delegateEntry, 'ide-run', '--ide-protocol', '2', '--cwd', request.cwd, '--', request.command, ...request.args], toolchainEnv);
 	} else {
-		const local = await projectExecutable(request.root, request.cwd, request.command);
+		const wrapper = await javaWrapper(request.root, realCwd, request.command, request.args, toolchainEnv);
+		const local = wrapper ? undefined : await projectExecutable(request.root, request.cwd, request.command);
 		const args = request.command.replace(/\.exe$/i, '').toLowerCase() === 'rg' ? ['--no-config', ...request.args] : [...request.args];
-		resolved = local ? { executable: local, args, embeddedNode: false } : await resolveNativeCommand(request.command, args, toolchainEnv);
+		resolved = wrapper ?? (local ? { executable: local, args, embeddedNode: false } : await resolveNativeCommand(request.command, args, toolchainEnv).catch(async (error: unknown) => {
+			// Windows tools installed as batch files (`mvn.cmd`, `gradle.bat`, `composer.bat`) are found as the shell would find them.
+			const batch = await windowsBatchCommand(request.command, toolchainEnv);
+			if (!batch) { throw error; }
+			return { executable: batch, args, embeddedNode: false };
+		}));
 	}
 	await fsp.mkdir(request.logDirectory, { recursive: true });
 	const logFile = path.join(request.logDirectory, new Date(started).toISOString().replace(/[:.]/g, '-') + '-' + randomBytes(3).toString('hex') + '-' + path.basename(request.command).replace(/[^\w.-]/g, '_') + '.log');
@@ -133,8 +177,10 @@ async function runOnce(request: CommandRequest, createLog: (file: string) => fs.
 	const processCwd = request.delegateEntry ? request.root : realCwd;
 	// Containment wraps the resolved process; `required` without an engine throws here, so nothing starts.
 	const launch = request.sandbox ? await request.sandbox.wrap({ root: request.root, cwd: processCwd, executable: resolved.executable, args: resolved.args, env, network: request.network }) : { executable: resolved.executable, args: resolved.args, cwd: processCwd, env, isolation: 'none' as const };
+	// Only an unwrapped batch file needs cmd.exe: a containment engine starts its target itself.
+	const batch = process.platform === 'win32' && /.(?:cmd|bat)$/i.test(launch.executable) ? batchLaunch(launch.executable, launch.args) : undefined;
 	return new Promise(resolve => {
-		const child = spawn(launch.executable, launch.args, { cwd: launch.cwd, env: launch.env, shell: false, windowsHide: true, detached: process.platform !== 'win32', stdio: [request.interactive ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
+		const child = spawn(batch?.executable ?? launch.executable, batch?.args ?? launch.args, { cwd: launch.cwd, env: launch.env, shell: false, windowsVerbatimArguments: !!batch, windowsHide: true, detached: process.platform !== 'win32', stdio: [request.interactive ? 'pipe' : 'ignore', 'pipe', 'pipe'] });
 		let tail = '', outputTail = '', logged = 0, truncated = false, timedOut = false, cancelled = false, done = false, lastOutputAt = Date.now(), prompt: string | undefined;
 		const streams = [0, 1].map(() => ({ decoder: new StringDecoder('utf8'), redactor: new StreamingSecretRedactor() }));
 		const persist = (text: string): void => {
