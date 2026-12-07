@@ -3,81 +3,81 @@
 	"extensions": [
 		{
 			"name": "armotusitio.orquestivo",
-			"version": "0.3.0",
-			"sha256": "eeff62ef565e9aca2a7e95979083173b8c6a0f66197f902010d11aee38f0641b",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/orquestivo/0.3.0/file/armotusitio.orquestivo-0.3.0.vsix",
+			"version": "0.4.0",
+			"sha256": "92d41553d9018b5c59b9d001c046db314f3e9e73d8ccaea5de0a74f32d46628b",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/orquestivo/0.4.0/file/armotusitio.orquestivo-0.4.0.vsix",
 			"repo": "https://github.com/Drako01/orquestivo.git",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.probato-pr",
-			"version": "1.1.5",
-			"sha256": "30f47f7e3ea32c84e1bf16a8ed85ef0260704d3e95337ac922aec0c08fd93e9c",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/probato-pr/1.1.5/file/armotusitio.probato-pr-1.1.5.vsix",
+			"version": "1.2.1",
+			"sha256": "fb79e4d7546968e662653f6b60f076fd2e8460c881eace2d1393803e03c96f06",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/probato-pr/1.2.1/file/armotusitio.probato-pr-1.2.1.vsix",
 			"repo": "https://github.com/Drako01/probato-pr.git",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.indizivo",
-			"version": "0.3.0",
-			"sha256": "afc190873b0530934e25c7fa583473c1e9d5fe4697b235be044baf2ba15cf28a",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/indizivo/0.3.0/file/armotusitio.indizivo-0.3.0.vsix",
+			"version": "0.4.0",
+			"sha256": "f1d52a1e0e8a96ea7f7281d95377758dc753c2c00b1d217186163494b3d08555",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/indizivo/0.4.0/file/armotusitio.indizivo-0.4.0.vsix",
 			"repo": "",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.saturivo",
-			"version": "1.0.0",
-			"sha256": "447bb5727c86b888ae5fb0502ccc480a7178928cc467a81bb2472b5667c5ae21",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/saturivo/1.0.0/file/armotusitio.saturivo-1.0.0.vsix",
+			"version": "1.1.0",
+			"sha256": "213729e5df3f61541cb1215a8ddc50a49d190d11368f653b8c19eba972284909",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/saturivo/1.1.0/file/armotusitio.saturivo-1.1.0.vsix",
 			"repo": "https://github.com/Drako01/saturivo.git",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.noditrivo",
-			"version": "0.1.1",
-			"sha256": "1d9825de71f655e66585fef777c6be97f6c7955982ff18ac4b18442449c53cb4",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/noditrivo/0.1.1/file/armotusitio.noditrivo-0.1.1.vsix",
+			"version": "0.2.0",
+			"sha256": "05402e129efc85ea6cdd99b326a42d702e60cf14caa26fbb05be0f8d2ee2c9ff",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/noditrivo/0.2.0/file/armotusitio.noditrivo-0.2.0.vsix",
 			"repo": "https://github.com/Drako01/noditrivo.git",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.vestigivo",
-			"version": "0.2.0",
-			"sha256": "8b01dcfc63fb4c220b7e95aa553d7897bff6b6724237582d72eb3e15f83efc15",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/vestigivo/0.2.0/file/armotusitio.vestigivo-0.2.0.vsix",
+			"version": "0.3.0",
+			"sha256": "80e7de920e53368934abeaaf4a388bb17a15446cfac503f3c2269297168690fa",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/vestigivo/0.3.0/file/armotusitio.vestigivo-0.3.0.vsix",
 			"repo": "https://github.com/Drako01/vestigivo.git",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.vinculivo",
-			"version": "0.3.0",
-			"sha256": "55741c779f07573ac8595eb688ce4d8254d41df4580fafb7dd504fd5801994f1",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/vinculivo/0.3.0/file/armotusitio.vinculivo-0.3.0.vsix",
+			"version": "0.4.0",
+			"sha256": "2804089a34612449b9f0f016c3d96c9f382d7bf5f9915f37ed0b30fb15718063",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/vinculivo/0.4.0/file/armotusitio.vinculivo-0.4.0.vsix",
 			"repo": "https://github.com/Drako01/vinculivo.git",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.vivativo",
-			"version": "0.1.1",
-			"sha256": "899b77ba745cc705b1557318fccb922dc7b8930fdc3436119e83a7bcc70119e7",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/vivativo/0.1.1/file/armotusitio.vivativo-0.1.1.vsix",
+			"version": "0.2.1",
+			"sha256": "57edb7b1377fb37b787dc498f73e916b141088464c14f6932b93a06b6bd12406",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/vivativo/0.2.1/file/armotusitio.vivativo-0.2.1.vsix",
 			"repo": "https://github.com/Drako01/vivativo.git",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.contractivo",
-			"version": "0.1.2",
-			"sha256": "6dbcbf5927c3185c22ca31830abf1700422cbdf35301cbd6d5c093c8b4b3db0a",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/contractivo/0.1.2/file/armotusitio.contractivo-0.1.2.vsix",
+			"version": "0.2.0",
+			"sha256": "81751cb63923d79e052df596b20d69c6c3d012743081bd24a761aac6ef79921e",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/contractivo/0.2.0/file/armotusitio.contractivo-0.2.0.vsix",
 			"repo": "https://github.com/Drako01/contractivo.git",
 			"license": "MIT"
 		},
 		{
 			"name": "armotusitio.persistivo",
-			"version": "0.5.0",
-			"sha256": "5abda4f432c388ba25b4281c60182f7202251a3e2dc104ceedfec27f0d1333be",
-			"downloadUrl": "https://open-vsx.org/api/armotusitio/persistivo/0.5.0/file/armotusitio.persistivo-0.5.0.vsix",
+			"version": "1.1.0",
+			"sha256": "20c551c181e0fb0fffc3b03857bce8097b8d2c315cf67c2c085d66f70464412d",
+			"downloadUrl": "https://open-vsx.org/api/armotusitio/persistivo/1.1.0/file/armotusitio.persistivo-1.1.0.vsix",
 			"repo": "https://github.com/Drako01/persistivo.git",
 			"license": "MIT"
 		}
