@@ -162,6 +162,7 @@ function toolchainCaches(env: NodeJS.ProcessEnv, platform: NodeJS.Platform, home
 		env.CARGO_HOME || join(home, '.cargo'),
 		env.NUGET_PACKAGES || join(home, '.nuget', 'packages'),
 		env.GRADLE_USER_HOME || join(home, '.gradle'),
+		join(home, '.m2'),
 		platform === 'win32' ? join(local, 'pip', 'cache') : join(local, 'pip')
 	];
 	return [...new Set(roots)];

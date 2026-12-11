@@ -67,6 +67,8 @@ export function harnessErrorCode(error: unknown): string {
 }
 
 const EXACT: Record<string, Hint> = {
+	HARNESS_LEDGER_BAD_ID: t => t('La conversaci\u00f3n tiene un identificador que Lola no puede usar para guardar sus tareas. Empez\u00e1 una conversaci\u00f3n nueva; la anterior queda guardada.'),
+	HARNESS_GOAL_RESUME_BRANCH_GONE: t => t('No pude seguir el objetivo frenado porque su rama de trabajo ya no est\u00e1. Pedilo de nuevo y lo empiezo desde el estado actual del proyecto.'),
 	HARNESS_SYSTEM_PERMISSION_DENIED: t => t('El sistema no dej\u00f3 leer o escribir un archivo o carpeta del proyecto. Suele pasar con carpetas creadas por otro programa o como administrador: revis\u00e1 sus permisos (Propiedades \u203a Seguridad). La ruta exacta qued\u00f3 en {0}.', ERROR_LOG),
 	HARNESS_SYSTEM_NOT_FOUND: t => t('Un archivo o carpeta que se necesitaba ya no existe: quiz\u00e1s se borr\u00f3 o se movi\u00f3 mientras se trabajaba. Reintent\u00e1; la ruta exacta qued\u00f3 en {0}.', ERROR_LOG),
 	HARNESS_SYSTEM_DISK_FULL: t => t('El disco est\u00e1 lleno. Liber\u00e1 espacio y reintent\u00e1.'),

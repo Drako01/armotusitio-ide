@@ -203,7 +203,7 @@ function labels(t: any) {
 		needs: { service: t('un servicio'), credential: t('una credencial'), policy: t('un permiso'), decision: t('una decisi\u00f3n tuya'), toolchain: t('una herramienta'), disk: t('espacio en disco') },
 		needsNext: {
 			service: t('Levant\u00e1 el servicio (por ejemplo Docker) y toc\u00e1 Continuar.'),
-			credential: t('Inici\u00e1 sesi\u00f3n en esa herramienta (por ejemplo gh auth login) y toc\u00e1 Continuar.'),
+			credential: t('A gh el IDE le pasa tu sesi\u00f3n solo en los comandos aprobados: si igual falla, abr\u00ed tu terminal, corr\u00e9 gh auth status y, si no hay sesi\u00f3n, gh auth login. Para otra herramienta, inici\u00e1 sesi\u00f3n en ella. Despu\u00e9s toc\u00e1 Continuar.'),
 			policy: t('Revis\u00e1 /permisos: aprob\u00e1 la acci\u00f3n cuando la pida o quit\u00e1 la regla que la bloquea, y toc\u00e1 Continuar.'),
 			decision: t('Respond\u00e9 la pregunta en el chat y toc\u00e1 Continuar.'),
 			toolchain: t('Corr\u00e9 /doctor, segu\u00ed lo que indica y toc\u00e1 Continuar.'),

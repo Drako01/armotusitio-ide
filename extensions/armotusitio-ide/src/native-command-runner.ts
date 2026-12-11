@@ -136,6 +136,16 @@ const PROJECT_REFUSAL = /^\s*\[harness\][^\n]*(?:security denial|preflight)[^\n]
  * its immovable floor (credentials, privilege, publishing, deletions and git changes never reach this point), so the
  * project's narrower allowlist does not leave the agent stuck. The agent is told which runner ran it.
  */
+/**
+ * The user's GitHub CLI session, only for `gh` (master plan L5). The general environment drops every `*TOKEN*` variable;
+ * a command reaching this runner already passed the command policy, which never allows `gh auth token` or other
+ * credential output, so an approved `gh pr create` works without exposing the token to anything else.
+ */
+export function ghSession(command: string, source: NodeJS.ProcessEnv = process.env): Record<string, string> {
+	if (path.basename(command).replace(/\.exe$/i, '').toLowerCase() !== 'gh') { return {}; }
+	return Object.fromEntries(['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GH_HOST'].flatMap(name => source[name] ? [[name, source[name]!]] : []));
+}
+
 export async function runCommand(request: CommandRequest, createLog: (file: string) => fs.WriteStream = file => fs.createWriteStream(file, { flags: 'wx', mode: 0o600 })): Promise<CommandResult> {
 	const result = await runOnce(request, createLog);
 	if (!request.delegateEntry || result.exitCode === 0 || result.cancelled || result.timedOut || request.signal?.aborted || !PROJECT_REFUSAL.test(result.output)) { return result; }
@@ -171,7 +181,7 @@ async function runOnce(request: CommandRequest, createLog: (file: string) => fs.
 	// A full disk or a vanished folder must cost the log, never the run: the output tail still reaches the agent.
 	let logError: string | undefined;
 	log.on('error', (error: NodeJS.ErrnoException) => { logError = error.code ?? 'LOG_WRITE_FAILED'; });
-	const env = { ...toolchainEnv, ...(resolved.embeddedNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
+	const env = { ...toolchainEnv, ...ghSession(request.command), ...(resolved.embeddedNode ? { ELECTRON_RUN_AS_NODE: '1' } : {}) };
 	// A project Harness resolves `--cwd` against its own root, which it may take from the process directory (for example
 	// `Path.cwd()` in a Python `ide-run`): starting it inside the subfolder made it look for `<cwd>/<cwd>`.
 	const processCwd = request.delegateEntry ? request.root : realCwd;

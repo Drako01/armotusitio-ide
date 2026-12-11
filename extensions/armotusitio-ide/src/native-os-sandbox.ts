@@ -11,6 +11,7 @@
  */
 import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
+import { markOwner } from './native-storage-sweep.ts';
 import * as path from 'node:path';
 
 /** `linux-offline-readonly` keeps its Linux-only meaning; `offline-readonly` selects the host backend. */
@@ -128,6 +129,7 @@ export async function offlineSandboxInvocation(
 	const wrapper = await systemFile(['/usr/bin/sandbox-exec']);
 	if (!wrapper) { throw Error('HARNESS_OS_SANDBOX_UNAVAILABLE'); }
 	const scratch = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-sandbox-')));
+	await markOwner(scratch, 'os-sandbox');
 	try {
 		return {
 			executable: wrapper, cwd: canonical, scratch,

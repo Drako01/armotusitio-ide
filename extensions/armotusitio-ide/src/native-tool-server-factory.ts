@@ -36,6 +36,7 @@ import { recordAgentMetric } from './native-agent-metrics.ts';
 import { withHarnessProvider } from './native-provider-environment.ts';
 import { reserveProviderInvocation, assertProviderBudget } from './native-provider-quota.ts';
 import { collectHarnessStorage } from './native-storage-gc.ts';
+import { sweepHarness } from './native-storage-sweep.ts';
 import { runBrowserTool, type BrowserToolContext } from './native-browser-tools.ts';
 import { AgentBrowsers } from './native-browser-cdp.ts';
 import { saveUploads } from './native-chat-uploads.ts';
@@ -50,6 +51,16 @@ export type ToolServerDeps = Pick<HarnessServices, 'vscode' | 'context' | 'contr
  */
 export function createToolServerFactory(deps: ToolServerDeps) {
 	const { vscode, context, controller, settings, executions, devSecrets, editorBackend, mcpServers, assertProviderCapacity, authorized, ensureTrust, execSurfacesFile, finishedInTerminal, metricsDirectory, nativeTransport, permissionsPreset, policyConfigOf, projectKeyOf, providerBudget, providerCallsPer24h, recordSpend, selectNode } = deps;
+	/** One full pass of Lola's collector per day across windows; the stamp lives next to its lock and log. */
+	const dailySweep = async (root: string): Promise<void> => {
+		const state = path.join(context.globalStorageUri.fsPath, 'lola-gc');
+		const stamp = path.join(state, 'last-sweep');
+		const last = await fs.stat(stamp).then(stat => stat.mtimeMs, () => 0);
+		if (Date.now() - last < 24 * 3600 * 1000) { return; }
+		await fs.mkdir(state, { recursive: true });
+		await fs.writeFile(stamp, new Date().toISOString());
+		await sweepHarness({ projectStorages: [metricsDirectory(root)], activeRuns, stateDirectory: state });
+	};
 	/** Run folders of this window still in use: the storage collector never removes them. */
 	const activeRuns = new Set<string>();
 	/** Projects whose storage was already collected in this window (audit R2). */
@@ -75,6 +86,8 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 			collected.add(root);
 			// Best-effort housekeeping in the background: a failure only leaves old runs for the next window.
 			void collectHarnessStorage(metricsDirectory(root), { active: activeRuns }).catch(() => undefined);
+			// Lola's collector (3.6): once a day, in the background, unless the user set it to ask or off.
+			if (settings.storageCleanup() === 'auto') { void dailySweep(root).catch(() => undefined); }
 		}
 		const env = await withHarnessProvider({ ...(await currentCommandEnvironment()).env, ...extraEnv }, provider);
 		const mcp = createWorkMcpBridge({

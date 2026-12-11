@@ -9,6 +9,7 @@
  */
 import * as net from 'node:net';
 import * as os from 'node:os';
+import { markOwner } from './native-storage-sweep.ts';
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
@@ -35,6 +36,7 @@ export async function openToolChannel(storage: string, handler: ChannelHandler):
 	// The IDE storage path is long (hash directories); when the socket would not fit, a short private directory takes its place.
 	const fits = posix && Buffer.byteLength(path.join(storage, name + '.sock')) <= SOCKET_PATH_LIMIT;
 	const directory = !posix || fits ? storage : await fs.mkdtemp(path.join(os.tmpdir(), 'ats-'));
+	if (directory !== storage) { await markOwner(directory, 'tool-channel'); }
 	const address = posix ? path.join(directory, name + '.sock') : '\\\\.\\pipe\\' + name;
 	if (posix && Buffer.byteLength(address) > SOCKET_PATH_LIMIT) { throw Error('HARNESS_CHANNEL_PATH_TOO_LONG'); }
 	if (fits) { await fs.mkdir(storage, { recursive: true, mode: 0o700 }); }

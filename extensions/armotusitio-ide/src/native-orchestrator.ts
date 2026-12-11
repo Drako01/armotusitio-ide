@@ -196,10 +196,31 @@ export class GoalOrchestrator {
 	}
 }
 
+/** What a charter forbids when the request says nothing: the historical list, kept for compatibility. */
+export const DEFAULT_FORBIDDEN: readonly string[] = ['git', 'new-dependencies', 'publish'];
+/** The fixed floor (master plan 3.2): never negotiable, whatever the request asks. */
+export const FLOOR_FORBIDDEN: readonly string[] = ['publish', 'force-push', 'delete-remote-branch', 'reset-hard'];
+const GIT_STEPS: readonly string[] = ['git-fetch', 'git-merge', 'git-commit', 'git-push', 'pull-request'];
+
+/**
+ * The forbidden list of a charter (L3): the floor, plus every git step and new dependencies the request did not ask for,
+ * minus nothing the user's deny rules forbid (`denied` always stays). Without needs it is the historical list.
+ */
+export function charterForbidden(needs: readonly string[] | undefined, denied: readonly string[] = []): string[] {
+	if (!needs?.length) { return [...new Set([...DEFAULT_FORBIDDEN, ...denied])]; }
+	const asked = new Set(needs);
+	return [...new Set([
+		...FLOOR_FORBIDDEN,
+		...GIT_STEPS.filter(step => !asked.has(step)),
+		...(asked.has('dependency') ? [] : ['new-dependencies']),
+		...denied
+	])];
+}
+
 /** Charter with safe defaults for a plain instruction; the user reviews it before anything runs. */
-export function defaultCharter(objective: string, provider: NativeProvider, other: NativeProvider | undefined, options: { metric?: GoalCharter['metric']; target?: number; allowProduction?: boolean; delivery?: GoalCharter['delivery'] } = {}): GoalCharter {
+export function defaultCharter(objective: string, provider: NativeProvider, other: NativeProvider | undefined, options: { metric?: GoalCharter['metric']; target?: number; allowProduction?: boolean; delivery?: GoalCharter['delivery']; needs?: readonly string[]; denied?: readonly string[] } = {}): GoalCharter {
 	return {
-		objective, size: 'goal', scope: [], forbidden: ['git', 'new-dependencies', 'publish'], allowProduction: options.allowProduction ?? true,
+		objective, size: 'goal', scope: [], forbidden: charterForbidden(options.needs, options.denied), allowProduction: options.allowProduction ?? true,
 		done: options.target !== undefined ? [{ id: 'metric', description: 'M\u00e9trica \u2265 ' + options.target, check: { metric: { atLeast: options.target } } }] : [],
 		budget: { maxRuns: 12, maxMinutes: 240, maxTurnsPerRun: 50 }, assumptions: [], delivery: options.delivery ?? 'working-tree',
 		providers: { preferred: provider, ...(other ? { fallback: other } : {}) }, ...(options.metric ? { metric: options.metric } : {})

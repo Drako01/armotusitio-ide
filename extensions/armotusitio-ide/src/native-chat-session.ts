@@ -21,7 +21,10 @@ import { absorbMessages, compactionSplit } from './native-chat-memory.ts';
 import { DecisionLog, decisionsPrompt, type Decision } from './native-decisions.ts';
 import { classifyRun } from './native-run-outcome.ts';
 import { classifyGateFailure, failureSignature, REPAIRABLE, type ClassifiedFailure, type EvidenceEntry, type GateFailure } from './native-task-evidence.ts';
-import { parseRouteDecision, ROUTE_CONTRACT, scopeOverrun, withoutRouteBlock, type TaskRouting } from './native-task-router.ts';
+import { ROUTE_CONTRACT, scopeOverrun, withoutRouteBlock, type TaskRouting } from './native-task-router.ts';
+import { correctionRequest, disagreements, needsSecondOpinion, parseDecisionForm, taskText, verifyGrants, type DecisionForm } from './native-decision-form.ts';
+import { contextPackage, type ContextFacts, type DecisionRung, type RouteDecisionLog, type SecondOpinion, type TaskLedger } from './native-task-ledger.ts';
+import type { GoalEnd } from './native-goal-integration.ts';
 import { hasRecoveryHint, recoveryHint } from './native-error-catalog.ts';
 import type { ActivityActionId, ActivityItem } from './native-activity-feed.ts';
 import type { RunDiffSummary, RunFileChange } from './native-run-diff.ts';
@@ -119,7 +122,7 @@ export interface ChatRuntime {
 	 * Starts the existing autonomous goal engine for a compound request (JUN-001, JUN-008): defaults inferred from the
 	 * project, one charter card for the user, the goal's own journal, lease and budget. Absent: compound requests run directly.
 	 */
-	startGoal?(objective: string, onEnd?: (summary: string) => void): Promise<{ started: boolean; reason?: 'declined' | 'busy' | 'untrusted' | 'service' | 'error'; code?: string; charter?: string }>;
+	startGoal?(objective: string, onEnd?: (summary: string, end?: GoalEnd) => void, form?: DecisionForm): Promise<{ started: boolean; reason?: 'declined' | 'busy' | 'untrusted' | 'service' | 'error'; code?: string; charter?: string }>;
 	/**
 	 * Independent read-only review of a verified change, by the other provider when it is available. The integration adds the
 	 * change's real diff to the instruction. Absent or switched off: runs end after their gates, as before.
@@ -131,8 +134,25 @@ export interface ChatRuntime {
 	 * HARNESS_REVIEWER_UNAVAILABLE or HARNESS_REVIEWER_QUOTA instead of choosing another provider.
 	 */
 	reviewWith?(reviewer: NativeProvider, instruction: string, diff: RunDiffSummary, signal: AbortSignal): Promise<ReviewTurn>;
+	lola?: LolaPorts;
 }
 export interface ReviewTurn { provider: NativeProvider; status: RunStatus; output: string; sessionId?: string }
+/**
+ * Lola's memory and rules (master plan L0-L2, R2-R6, R10). Absent: the chat decides as before (single form, no ledger).
+ * Every port is data or a fixed rule; none of them interprets text.
+ */
+export interface LolaPorts {
+	ledger: TaskLedger;
+	log: RouteDecisionLog;
+	/** R4 switch (`atsHarness.decisionSecondOpinion`). */
+	secondOpinion(): boolean;
+	/** Branch, merge in progress and uncommitted changes of the project, for the context package and R4. */
+	git?(): Promise<ContextFacts['git']>;
+	/** Approved user preferences and similar confirmed past decisions (A2). */
+	memory?(request: string): Promise<{ preferences: string[]; examples: string[] }>;
+	/** Called once per validated decision so the notebook (A1) can keep it. */
+	learned?(event: { conversationId: string; request: string; form: DecisionForm; rung: DecisionRung; provider: NativeProvider }): Promise<void>;
+}
 /** The selector's choices: one provider, or the explicit collaborative mode. */
 export type ChatProviderChoice = NativeProvider | 'codex+claude';
 /** Collaborative roles are fixed: Codex is the only writer, Claude only reviews. */
@@ -840,7 +860,7 @@ export class HarnessChatSession {
 			// decision (answer, direct writer, goal engine). In Ask, or where no writer can run, the turn only converses.
 			const decides = mode === 'act' && !this.writerBlockedReason(this.context.writer);
 			this.routing = undefined;
-			const routeContext = decides ? '\n\n' + ROUTE_CONTRACT : '';
+			const routeContext = decides ? '\n\n' + await this.lolaContext(body) + ROUTE_CONTRACT : '';
 			const current = latestPlanMessage(this.conversation.messages)?.plan;
 			const userMessageId = this.conversation.messages.at(-1)!.id;
 			const full = buildConversationInstruction(this.conversation.messages, this.context, current, this.conversation.memory);
@@ -870,7 +890,8 @@ export class HarnessChatSession {
 				if (outcome.status !== 'cancelled') { this.suspend([{ text: body, mode, attachments: hasAttachments(attachments) }], 'previous-failed'); }
 				return;
 			}
-			const decision = decides ? parseRouteDecision(outcome.output) : undefined;
+			const decided = decides ? await this.decide(provider, instruction, outcome.output, hooks, controller.signal) : undefined;
+			const decision = decided?.form;
 			const extracted = extractChatPlan(decides ? withoutRouteBlock(outcome.output) : outcome.output, Math.max(current?.version ?? 0, this.conversation.memory?.lastPlanVersion ?? 0) + 1);
 			// A confirmed, unchanged plan keeps its version so the approval refers to what the user already reviewed.
 			// An Act decision turn never leaves a plan to approve: the decision itself says what runs.
@@ -880,19 +901,23 @@ export class HarnessChatSession {
 			if (outcome.scopeUnscanned?.length) { this.conversation.messages.push(chatMessage('notice', unscannedNotice(this.t, outcome.scopeUnscanned), { tone: 'info', provider })); }
 			if (!decides) { return; }
 			if (!decision) {
+				await this.recordDecision(provider, body, undefined, decided?.rung ?? 'none', decided?.secondOpinion, 'nothing-ran', decided?.errors);
+				if (decided?.notified) { return; }
 				// Without a valid decision nothing runs: the answer stays as text and the user decides.
 				this.conversation.messages.push(chatMessage('notice', this.t('La IA no dej\u00f3 una decisi\u00f3n v\u00e1lida sobre c\u00f3mo seguir, as\u00ed que no ejecut\u00e9 nada. Si quer\u00e9s el cambio, ped\u00edselo de nuevo o us\u00e1 /objetivo.'), { tone: 'info', provider }));
 				return;
 			}
 			this.routing = decision;
+			const task = taskText(decision, body);
+			await this.recordDecision(provider, body, decision, decided!.rung, decided!.secondOpinion, decision.route);
 			if (decision.route === 'answer') { return; }
-			if (decision.route === 'goal' && this.runtime.startGoal && await this.startGoal(body, provider, decision)) { return; }
+			if (decision.route === 'goal' && this.runtime.startGoal && await this.startGoal(task, provider, decision)) { return; }
 			// The writer gets the user's request, not the assistant's prose; the announced scope is what the run is held to.
 			const scope = decision.files?.length ? '\n\nAnnounced scope (the IDE holds the run for review when it changes other files or sensitive ones): ' + decision.files.join(', ') : '';
 			const writerInstruction = attached(buildDirectInstruction(this.conversation.messages.slice(0, turnLength), this.context) + scope, engineering);
 			await this.preflightOnce(provider);
 			this.finish();
-			await this.execute(directPlan(body, decision.files), provider, writerInstruction);
+			await this.execute(directPlan(task, decision.files), provider, writerInstruction);
 		} catch (error) {
 			this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
 		} finally {
@@ -902,19 +927,131 @@ export class HarnessChatSession {
 		}
 	}
 
+	/** The ledger key of this conversation, or undefined when Lola's ports or an id are missing. */
+	private ledgerKey(): string | undefined {
+		const id = this.conversation.conversationId;
+		return this.runtime.lola && id && /^[\w.-]{1,120}$/.test(id) ? id : undefined;
+	}
+
+	/** The context package (R6) for the decision turn: open tasks, quotable messages, git facts and the user's memory (A2). */
+	private async lolaContext(body: string): Promise<string> {
+		const lola = this.runtime.lola;
+		const key = this.ledgerKey();
+		if (!lola || !key) { return ''; }
+		const [tasks, git, memory] = await Promise.all([
+			lola.ledger.list(key).catch(() => []),
+			lola.git?.().catch(() => undefined),
+			lola.memory?.(body).catch(() => undefined)
+		]);
+		const recentUserMessages = this.conversation.messages.filter(message => message.role === 'user').slice(-5).map(message => ({ id: message.id, text: message.text }));
+		return contextPackage({ tasks, recentUserMessages, ...(git ? { git } : {}), ...(memory ? { preferences: memory.preferences, examples: memory.examples } : {}) }) + '\n\n';
+	}
+
+	/**
+	 * The decision of an Act turn (L1). Without Lola's ports it is the single form of the answer, as before. With them:
+	 * R3 asks the same assistant to fix an invalid form once, then the other assistant; R2 keeps only grants that quote the
+	 * user and continuations of open tasks of this conversation; R4 asks the other assistant for an independent opinion
+	 * on forms with impact and runs nothing when they disagree on a critical field.
+	 */
+	private async decide(provider: NativeProvider, instruction: string, output: string, hooks: ChatRunHooks, signal: AbortSignal): Promise<{ form?: DecisionForm; rung: DecisionRung; errors?: string[]; secondOpinion?: SecondOpinion; notified?: boolean }> {
+		const first = parseDecisionForm(output);
+		const lola = this.runtime.lola;
+		if (!lola) { return first.form ? { form: first.form, rung: 'first' } : { rung: 'none', errors: first.errors }; }
+		let form = first.form;
+		let rung: DecisionRung = 'first';
+		const other: NativeProvider = provider === 'claude' ? 'codex' : 'claude';
+		const ask = async (who: NativeProvider, text: string): Promise<string | undefined> => {
+			if (signal.aborted) { return undefined; }
+			const outcome = await this.runtime.converse(who, text, hooks, signal).catch(() => undefined);
+			return outcome?.status === 'passed' ? outcome.output : undefined;
+		};
+		if (!form) {
+			const fixed = await ask(provider, instruction + '\n\nYour previous answer:\n' + output.slice(-6000) + '\n\n' + correctionRequest(first.errors));
+			form = fixed ? parseDecisionForm(fixed).form : undefined;
+			rung = 'corrected';
+		}
+		if (!form) {
+			const fresh = await ask(other, instruction);
+			form = fresh ? parseDecisionForm(fresh).form : undefined;
+			rung = 'other-provider';
+		}
+		if (!form) { return { rung: 'none', errors: first.errors }; }
+		const key = this.ledgerKey();
+		// R2: a continuation must name an open task of this conversation; a grant must quote the user.
+		if (form.continues && key) {
+			const task = await lola.ledger.continuable(key, form.continues).catch(() => undefined);
+			form = { ...form, continues: task?.goalId ?? task?.id ?? '' };
+			if (!task) { delete form.continues; }
+		}
+		if (form.grants?.length) {
+			const lastGrant = key ? (await lola.ledger.list(key).catch(() => [])).flatMap(task => task.grants.length ? [task.updatedAt] : []).sort().at(-1) : undefined;
+			const { accepted, rejected } = verifyGrants(form.grants, this.conversation.messages, lastGrant);
+			form = { ...form, grants: accepted };
+			if (rejected.length) { this.conversation.messages.push(chatMessage('notice', this.t('No tom\u00e9 {0} permiso(s) que la IA atribuy\u00f3 al chat: no est\u00e1n escritos en tus mensajes.', String(rejected.length)), { tone: 'info', provider, routine: true })); }
+		}
+		if (!lola.secondOpinion() || !needsSecondOpinion(form, { dirty: (await lola.git?.().catch(() => undefined))?.dirty })) { return { form, rung, secondOpinion: 'skipped' }; }
+		const opinion = await ask(other, instruction);
+		const second = opinion ? parseDecisionForm(opinion).form : undefined;
+		if (!second) { return { form, rung, secondOpinion: 'unavailable' }; }
+		const differ = disagreements(form, second);
+		if (!differ.length) { return { form, rung, secondOpinion: 'agree' }; }
+		this.conversation.messages.push(chatMessage('notice', this.t('Claude y Codex no coinciden en c\u00f3mo seguir ({0}), as\u00ed que no ejecut\u00e9 nada. {1} propone: {2}. {3} propone: {4}. Decime cu\u00e1l prefer\u00eds.', differ.join(', '), provider, form.reasons[0], other, second.reasons[0]), { tone: 'info', provider }));
+		return { rung, secondOpinion: 'disagree', notified: true, errors: differ.map(field => 'disagreement: ' + field) };
+	}
+
+	/** Opens (or resumes, for a validated continuation) the ledger task of a goal (R5, L2). */
+	private async openLedgerTask(task: string, routing: TaskRouting): Promise<string | undefined> {
+		const lola = this.runtime.lola;
+		const key = this.ledgerKey();
+		if (!lola || !key) { return undefined; }
+		try {
+			const facts = { task, ...(routing.needs ? { needs: routing.needs } : {}), ...(routing.grants?.length ? { grants: routing.grants } : {}) };
+			const previous = routing.continues ? await lola.ledger.continuable(key, routing.continues) : undefined;
+			if (previous && await lola.ledger.move(key, previous.id, 'resumed', facts)) { return previous.id; }
+			const opened = await lola.ledger.open(key, { kind: 'goal', ...facts });
+			await lola.ledger.move(key, opened.id, 'charter');
+			return opened.id;
+		} catch { return undefined; }
+	}
+
+	/** Records how the goal ended (R5): completed, or stopped with the exact reason, branch and last commit to continue from. */
+	private async closeLedgerTask(id: string | undefined, summary: string, end?: GoalEnd): Promise<void> {
+		const lola = this.runtime.lola;
+		const key = this.ledgerKey();
+		if (!lola || !key || !id) { return; }
+		const status = end?.status === 'completed' ? 'completed' : summary === 'declined' ? 'cancelled' : 'stopped';
+		const facts = end ? { goalId: end.goalId, stepsDone: end.stepsDone, stopReason: (end.reason ?? end.status) + ': ' + summary.slice(0, 300), ...(end.branch ? { branch: end.branch } : {}), ...(end.lastCommit ? { lastCommit: end.lastCommit } : {}) } : { stopReason: summary.slice(0, 300) };
+		await lola.ledger.move(key, id, status, status === 'completed' ? { ...facts, stopReason: undefined } : facts).catch(() => undefined);
+	}
+
+	/** One line in the decision log (R10) and, for a valid form, one example for the notebook (A1). */
+	private async recordDecision(provider: NativeProvider, body: string, form: DecisionForm | undefined, rung: DecisionRung, secondOpinion: SecondOpinion | undefined, action: string, errors?: string[]): Promise<void> {
+		const lola = this.runtime.lola;
+		const key = this.ledgerKey();
+		if (!lola || !key) { return; }
+		await lola.log.record({
+			at: new Date().toISOString(), conversationId: key, provider, rung, action,
+			...(errors?.length ? { errors } : {}), ...(secondOpinion ? { secondOpinion } : {}),
+			...(form ? { route: form.route, ...(form.continues ? { continues: form.continues } : {}), ...(form.needs ? { needs: form.needs } : {}), ...(form.delivery ? { delivery: form.delivery } : {}), grantsAccepted: form.grants?.length ?? 0, ...(form.reason ? { reason: form.reason } : {}) } : {})
+		}).catch(() => undefined);
+		if (form) { await lola.learned?.({ conversationId: key, request: body, form, rung, provider }).catch(() => undefined); }
+	}
+
 	/**
 	 * A compound request in Act goes to the goal engine that already exists (analyst, architect, implementer, reviewer,
 	 * verifier, Definition of Done). The engine asks for the charter once; its journal, lease and budget stay authoritative.
 	 * Returns false when the engine itself failed: the request then runs on the direct writer instead of stopping.
 	 */
 	private async startGoal(body: string, provider: NativeProvider, routing: TaskRouting, fallback = true): Promise<boolean> {
+		const ledgerTask = await this.openLedgerTask(body, routing);
 		this.conversation.messages.push(chatMessage('notice', goalNotice(this.t, routing), { tone: 'info', provider }));
 		await this.persist();
 		let result: Awaited<ReturnType<NonNullable<ChatRuntime['startGoal']>>>;
 		// The goal runs in the background; how it ended comes back to this conversation, and Act requests that waited for it
 		// start then, in order (they were written knowing a goal was running).
-		const onEnd = (summary: string): void => {
+		const onEnd = (summary: string, end?: GoalEnd): void => {
 			this.goalActive = false;
+			void this.closeLedgerTask(ledgerTask, summary, end);
 			// A run outcome, not a local notice: the assistant must know how the goal ended to answer "where did it stop?".
 			this.conversation.messages.push(chatMessage('run', summary, { tone: 'info', provider }));
 			this.emit();
@@ -925,9 +1062,10 @@ export class HarnessChatSession {
 			}).catch(error => { this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: 'error', provider })); this.emit(); });
 		};
 		this.goalActive = true;
-		try { result = await this.runtime.startGoal!(body, onEnd); }
+		try { result = await this.runtime.startGoal!(body, onEnd, routing); }
 		catch (error) { result = { started: false, reason: 'error', code: harnessErrorCode(error) }; }
-		if (!result.started) { this.goalActive = false; }
+		if (!result.started) { this.goalActive = false; void this.closeLedgerTask(ledgerTask, result.reason ?? 'error'); }
+		else if (ledgerTask) { void this.runtime.lola?.ledger.move(this.ledgerKey()!, ledgerTask, 'running').catch(() => undefined); }
 		if (result.started) {
 			this.turnOk = true;
 			this.conversation.messages.push(chatMessage('notice', this.t('Objetivo iniciado. Lo sigo por etapas (an\u00e1lisis, dise\u00f1o, implementaci\u00f3n, revisi\u00f3n y verificaci\u00f3n); abajo pod\u00e9s pausarlo o detenerlo, y la entrega llega con su evidencia.') + (result.charter ? '\n\n' + result.charter : ''), { tone: 'info', provider }));
