@@ -42,6 +42,7 @@ import { worktreeStorage } from './native-agent-worktree.ts';
 import { MAX_PR_BODY_LENGTH } from './native-approval.ts';
 import { harnessErrorCode } from './native-chat.ts';
 import { gitOutput } from './native-git.ts';
+import { addUserRule } from './native-permissions.ts';
 import { sweepHarness, sweepHarnessBranches, sweepSummary } from './native-storage-sweep.ts';
 import { checksEvidence, plannedChecks, readChecksConfig, runExtensionChecks } from './native-extension-checks.ts';
 import { windowExtensionServers } from './native-extension-mcp.ts';
@@ -114,7 +115,7 @@ export interface GoalIntegration {
 /** How a goal ended, as fixed data for Lola's task ledger (L2); the summary is what the user reads. */
 export interface GoalEnd { goalId: string; status: string; reason?: string; branch?: string; lastCommit?: string; stepsDone: number; changed: boolean }
 export type GoalEndListener = (summary: string, end?: GoalEnd) => void;
-interface GoalRunOptions { delivery?: Delivery; card?: CardContext; linked?: string; /** Receives the end summary (the chat that started the goal). */ onEnd?: GoalEndListener; /** A stopped goal this run continues (L2). */ resumes?: string }
+interface GoalRunOptions { delivery?: Delivery; card?: CardContext; linked?: string; /** Receives the end summary (the chat that started the goal). */ onEnd?: GoalEndListener; /** A stopped goal this run continues (L2). */ resumes?: string; /** Commands the user allowed for this goal only (L4). */ extras?: string[] }
 
 /** Why a goal stopped, in plain words; an unknown reason is shown as recorded. */
 export function goalStopReason(t: (message: string, ...args: string[]) => string, reason: string): string {
@@ -374,7 +375,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 			const extraEnv = { ...offline, ...environment?.exports };
 			const ports = createGoalPorts({
 				root: workRoot, projectName: folder.name, charter, goalId, feed: feed(),
-				policy: { subprojects, delegate, extras: deps.commandExtras() }, surfaces: deps.execSurfaceGuard(workRoot, { subprojects, delegate, extras: [] }), env: { ...baseEnv, ...extraEnv },
+				policy: { subprojects, delegate, extras: [...deps.commandExtras(), ...(options.extras ?? [])] }, surfaces: deps.execSurfaceGuard(workRoot, { subprojects, delegate, extras: [] }), env: { ...baseEnv, ...extraEnv },
 				logDirectory: path.join(storage, goalId + '-logs'),
 				gates: (config?.plan.gates ?? []).map(gate => ({ id: gate.id, command: gate.executable, args: gate.args, cwd: gate.cwd || '.' })),
 				definitionOfDone: await definitionOfDone(workRoot, subprojects),
@@ -608,13 +609,22 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		const detail = charterDetail({ objective, charter, inferred, estimate, quota, reserve, card, repositories, problems });
 		// From the chat the instruction is the approval: the charter is shown there, and the goal can be paused or stopped.
 		if (!quick && await vscode.window.showWarningMessage(t('\u00bfAprob\u00e1s esta carta?'), { modal: true, detail }, approve) !== approve) { return { started: false, reason: 'declined' }; }
+		// L4: one card before starting with the commands the proposal needs and the rules do not cover yet.
+		const asked = (form?.needs ?? []).filter(need => need.startsWith('run:')).map(need => need.slice(4).trim()).filter(line => line && !deps.commandExtras().includes(line));
+		let allowed: string[] = [];
+		if (asked.length) {
+			const once = t('Permitir esta vez'), always = t('Permitir siempre en este proyecto');
+			const answer = await vscode.window.showWarningMessage(t('El objetivo va a necesitar correr estos comandos. \u00bfLos permit\u00eds?'), { modal: true, detail: asked.join('\n') }, once, always);
+			if (answer === always) { for (const line of asked) { await addUserRule('run:' + line, 'allow', undefined, root); } }
+			allowed = answer ? asked : [];
+		}
 		if (!await deps.servicePreflight(root)) { return { started: false, reason: 'service' }; }
 		if (extra.length) { void runMultiRepo([folder, ...extra.map((item: Host) => item.folder)], charter, objective, goalObjective, card); }
 		else {
 			// The branch and worktree exist before the goal is reported as started: if git cannot create them, the chat falls
 			// back to the direct writer instead of announcing a goal that dies on its first step.
 			const delivery = await newDelivery(root, charter);
-			void runGoal(folder, charter, { ...(card ? { card } : {}), ...(onEnd ? { onEnd } : {}), ...(delivery ? { delivery } : {}) });
+			void runGoal(folder, charter, { ...(card ? { card } : {}), ...(onEnd ? { onEnd } : {}), ...(delivery ? { delivery } : {}), ...(allowed.length ? { extras: allowed } : {}) });
 		}
 		return { started: true, charter: detail };
 	};
