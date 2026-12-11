@@ -25,6 +25,7 @@ import { ROUTE_CONTRACT, scopeOverrun, withoutRouteBlock, type TaskRouting } fro
 import { correctionRequest, disagreements, needsSecondOpinion, parseDecisionForm, taskText, verifyGrants, type DecisionForm } from './native-decision-form.ts';
 import { contextPackage, type ContextFacts, type DecisionRung, type RouteDecisionLog, type SecondOpinion, type TaskLedger } from './native-task-ledger.ts';
 import type { GoalEnd } from './native-goal-integration.ts';
+import type { LolaNotebook } from './native-lola-notebook.ts';
 import { hasRecoveryHint, recoveryHint } from './native-error-catalog.ts';
 import type { ActivityActionId, ActivityItem } from './native-activity-feed.ts';
 import type { RunDiffSummary, RunFileChange } from './native-run-diff.ts';
@@ -151,7 +152,13 @@ export interface LolaPorts {
 	/** Approved user preferences and similar confirmed past decisions (A2). */
 	memory?(request: string): Promise<{ preferences: string[]; examples: string[] }>;
 	/** Called once per validated decision so the notebook (A1) can keep it. */
-	learned?(event: { conversationId: string; request: string; form: DecisionForm; rung: DecisionRung; provider: NativeProvider }): Promise<void>;
+	learned?(event: { conversationId: string; request: string; form: DecisionForm; rung: DecisionRung; provider: NativeProvider; teachersAgree?: boolean }): Promise<void>;
+	/** The outcome that confirms or discards the conversation's latest example (A1). */
+	settled?(conversationId: string, outcome: 'confirmed' | 'descartado'): Promise<void>;
+	/** The weekly class (teachers): one read-only call within the daily cap; returns the summary for the user. */
+	lesson?(ask: (instruction: string) => Promise<string | undefined>): Promise<string | undefined>;
+	/** The notebook itself, for the user's `/lola` view (list, label, delete, export). */
+	notebook?: LolaNotebook;
 }
 /** The selector's choices: one provider, or the explicit collaborative mode. */
 export type ChatProviderChoice = NativeProvider | 'codex+claude';
@@ -1022,7 +1029,22 @@ export class HarnessChatSession {
 		const status = end?.status === 'completed' ? 'completed' : summary === 'declined' ? 'cancelled' : 'stopped';
 		const facts = end ? { goalId: end.goalId, stepsDone: end.stepsDone, stopReason: (end.reason ?? end.status) + ': ' + summary.slice(0, 300), ...(end.branch ? { branch: end.branch } : {}), ...(end.lastCommit ? { lastCommit: end.lastCommit } : {}) } : { stopReason: summary.slice(0, 300) };
 		await lola.ledger.move(key, id, status, status === 'completed' ? { ...facts, stopReason: undefined } : facts).catch(() => undefined);
+		if (status !== 'stopped') { await lola.settled?.(key, status === 'completed' ? 'confirmed' : 'descartado').catch(() => undefined); }
 	}
+
+	/** The weekly class (teachers): one read-only turn of the current provider, idle only, within the daily cap. */
+	async lolaLesson(): Promise<string | undefined> {
+		if (this.activity || this.goalActive || !this.runtime.lola?.lesson) { return undefined; }
+		const provider = this.conversation.provider;
+		const signal = new AbortController().signal;
+		return this.runtime.lola.lesson(async instruction => {
+			const outcome = await this.runtime.converse(provider, instruction, this.hooks(() => undefined), signal).catch(() => undefined);
+			return outcome?.status === 'passed' ? outcome.output : undefined;
+		});
+	}
+
+	/** Lola's ports for the `/lola` command; undefined where Lola is not wired. */
+	get lola(): LolaPorts | undefined { return this.runtime.lola; }
 
 	/** One line in the decision log (R10) and, for a valid form, one example for the notebook (A1). */
 	private async recordDecision(provider: NativeProvider, body: string, form: DecisionForm | undefined, rung: DecisionRung, secondOpinion: SecondOpinion | undefined, action: string, errors?: string[]): Promise<void> {
@@ -1034,7 +1056,7 @@ export class HarnessChatSession {
 			...(errors?.length ? { errors } : {}), ...(secondOpinion ? { secondOpinion } : {}),
 			...(form ? { route: form.route, ...(form.continues ? { continues: form.continues } : {}), ...(form.needs ? { needs: form.needs } : {}), ...(form.delivery ? { delivery: form.delivery } : {}), grantsAccepted: form.grants?.length ?? 0, ...(form.reason ? { reason: form.reason } : {}) } : {})
 		}).catch(() => undefined);
-		if (form) { await lola.learned?.({ conversationId: key, request: body, form, rung, provider }).catch(() => undefined); }
+		if (form) { await lola.learned?.({ conversationId: key, request: body, form, rung, provider, ...(secondOpinion === 'agree' ? { teachersAgree: true } : {}) }).catch(() => undefined); }
 	}
 
 	/**

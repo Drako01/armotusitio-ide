@@ -43,6 +43,8 @@ import { MAX_PR_BODY_LENGTH } from './native-approval.ts';
 import { harnessErrorCode } from './native-chat.ts';
 import { gitOutput } from './native-git.ts';
 import { sweepHarness, sweepHarnessBranches, sweepSummary } from './native-storage-sweep.ts';
+import { checksEvidence, plannedChecks, readChecksConfig, runExtensionChecks } from './native-extension-checks.ts';
+import { windowExtensionServers } from './native-extension-mcp.ts';
 import { inspectHarnessAuthority } from './native-authority.ts';
 import { loadProjectConfig } from './native-project.ts';
 import { readProjectCapabilities } from './native-engine-contract.ts';
@@ -124,6 +126,8 @@ export function goalStopReason(t: (message: string, ...args: string[]) => string
 		case 'oscillation': return t('estaba cambiando los mismos archivos una y otra vez sin avanzar');
 		case 'definition-of-done': return t('termin\u00f3 los pasos, pero no se cumpli\u00f3 la Definici\u00f3n de Terminado');
 		case 'review-corrections-rejected': return t('la revisi\u00f3n pidi\u00f3 correcciones que no pasaron los controles');
+		case 'extension-checks': return t('termin\u00f3 los pasos, pero un control obligatorio de las extensiones no pas\u00f3 o no se pudo correr; el detalle est\u00e1 en la entrega');
+		case 'no-progress': return t('no lleg\u00f3 a cambiar ning\u00fan archivo, as\u00ed que no hay nada para revisar; ped\u00ed de nuevo con m\u00e1s detalle o con los permisos que falten');
 		case 'user': return t('lo cancelaste vos');
 		case 'conflict': return t('editaste los mismos archivos mientras trabajaba; se conservan los dos cambios ({0})', detail);
 		case 'git': return t('el repositorio no estaba en un estado seguro para seguir ({0})', detail);
@@ -292,10 +296,20 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 	};
 	/** After a goal: the delivery package, the card milestone, and the user's choice (open, review inline, accept, discard). */
 	const deliverGoal = async (input: { folder: Host; charter: GoalCharter; options: GoalRunOptions; report: GoalReport; state: GoalState; delivery?: Delivery; packageFile: string }): Promise<void> => {
-		const { folder, charter, options, report, state, delivery, packageFile } = input;
+		const { folder, charter, options, state, delivery, packageFile } = input;
+		let { report } = input;
 		const files = delivery ? await bestEffort(deliveryFiles(delivery), 'list delivery files') ?? [] : [];
 		const content = { state, spec: report.spec, done: report.done, files, ...(options.card ? { card: options.card.key } : {}) };
-		await fs.writeFile(packageFile, deliveryPackage(content) + (options.linked ? '\n' + options.linked : '') + '\n## Descripci\u00f3n de PR\n\n' + pullRequestDescription(content) + (options.linked ?? ''));
+		// L9: the extensions run as Lola's own checks; a required one that did not pass keeps the goal from being done.
+		const checkRoot = await fs.realpath(folder.uri.fsPath);
+		const checkConfig = await readChecksConfig(checkRoot);
+		const servers = files.length ? await bestEffort(windowExtensionServers(vscode, checkRoot), 'extension servers') : undefined;
+		const planned = [...plannedChecks('done', files, checkConfig), ...(charter.delivery === 'branch-and-pr' ? plannedChecks('pull-request', files, checkConfig) : [])];
+		const evidence = checksEvidence(servers ? await runExtensionChecks(planned, servers, { changed: files, task: charter.objective, config: checkConfig }) : planned.map(check => ({ id: check.id, tool: check.tool, status: 'not-run' as const, reason: 'extensions unavailable', required: !!check.required })));
+		if (report.status === 'completed' && evidence.blocking.length) { report = { ...report, status: 'blocked', reason: 'extension-checks' }; }
+		// L6: a stop without any change says so, instead of an unmet Definition of Done.
+		if (report.status !== 'completed' && !files.length && report.reason === 'definition-of-done') { report = { ...report, reason: 'no-progress' }; }
+		await fs.writeFile(packageFile, deliveryPackage(content) + (evidence.markdown ? '\n' + evidence.markdown + '\n' : '') + (options.linked ? '\n' + options.linked : '') + '\n## Descripci\u00f3n de PR\n\n' + pullRequestDescription(content) + (evidence.markdown ? '\n\n' + evidence.markdown : '') + (options.linked ?? ''));
 		if (options.card && report.status === 'completed') { await bestEffort(() => commentMilestone(cardClient(), options.card!, t('Entrega lista en la rama {0}.', delivery?.branch ?? '')), 'card milestone'); }
 		if (delivery) { deliveries.set(delivery.worktree, { delivery, folder, charter }); }
 		const title = firstLine(charter.objective, 80);

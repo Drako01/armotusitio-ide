@@ -38,6 +38,7 @@ import type { Host, HarnessServices } from './native-harness-services.ts';
 import type { DecisionForm } from './native-decision-form.ts';
 import type { GoalEndListener } from './native-goal-integration.ts';
 import { RouteDecisionLog, TaskLedger } from './native-task-ledger.ts';
+import { LolaNotebook, RouteClassifier } from './native-lola-notebook.ts';
 
 /** Longest part of a change's patch an independent reviewer receives. */
 const REVIEW_PATCH_CHARS = 60_000;
@@ -79,9 +80,25 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 				: { files: [], text: '' };
 		// Lola's memory and rules (master plan L0-L2): the ledger and the decision log live in the project's Harness storage.
 		const lolaStorage = async (): Promise<string> => metricsDirectory(await rootOf());
+		const notebook = new LolaNotebook(lolaStorage);
 		const lola: LolaPorts = {
+			notebook,
 			ledger: new TaskLedger(lolaStorage), log: new RouteDecisionLog(lolaStorage),
 			secondOpinion: () => settings.decisionSecondOpinion(),
+			// A1-A3: the notebook stays local; the classifier only guesses in shadow and never decides.
+			memory: async request => settings.learning() ? { preferences: await notebook.approvedPreferences(), examples: await notebook.similar(request) } : { preferences: [], examples: [] },
+			learned: async event => {
+				if (!settings.learning()) { return; }
+				const shadow = RouteClassifier.train((await notebook.read()).examples).predict(event.request).route;
+				await notebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}) });
+			},
+			settled: async (conversationId, outcome) => { if (settings.learning()) { await notebook.settle(conversationId, outcome); } },
+			lesson: async ask => {
+				const request = settings.learning() ? await notebook.lessonRequest() : undefined;
+				if (!request || !await notebook.takeTeachingCall(settings.teachingCallsPerDay())) { return undefined; }
+				const answer = await ask(request);
+				return answer ? (await notebook.applyLesson(answer)).summary : undefined;
+			},
 			git: async () => {
 				const root = await rootOf();
 				const [branch, status, merging] = await Promise.all([

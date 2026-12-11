@@ -14,6 +14,7 @@ import * as path from 'node:path';
 import { harnessErrorCode, type ChatMode } from './native-chat.ts';
 import type { HarnessChatSession } from './native-chat-session.ts';
 import type { ToolCheckpoint } from './native-chat-tool-checkpoints.ts';
+import { runLolaCommand } from './native-lola-commands.ts';
 import type { GoalIntegration, LiveGoalListing } from './native-goal-integration.ts';
 import type { EngineLease, EngineLeaseState } from './native-hybrid-writer.ts';
 import { gitRuleScope, globMatches, listUserRules, loadPermissions, projectKey, removeUserRule } from './native-permissions.ts';
@@ -85,6 +86,7 @@ export function chatCommands(t: CommandTranslator): ChatCommand[] {
 		{ name: 'motor', usage: 'COMANDO [ARGUMENTOS]', description: t('Corre un comando del Harness propio del proyecto (por ejemplo pnpm harness:preflight) en la terminal del IDE, donde pod\u00e9s contestar sus preguntas; el resultado queda en la conversaci\u00f3n.'), session: true },
 		{ name: 'skills', description: t('Lista las skills nativas y del proyecto (carpetas .agents, .codex o .claude).'), session: true },
 		{ name: 'integraciones', usage: '[ver|habilitar|deshabilitar ID]', description: t('Inspecciona las integraciones locales de Claude y habilita hooks compatibles con aprobaci\u00f3n por ejecuci\u00f3n.'), session: true },
+		{ name: 'lola', usage: '[clase | preferencias aprobar|rechazar ID | ejemplo confirmar|descartar|borrar ID | exportar | borrar todo]', description: t('Muestra lo que aprendi\u00f3 Lola (local), c\u00f3mo van sus decisiones y te deja confirmar, borrar, exportar o pedir la clase de la semana.'), session: true },
 		{ name: 'memoria', usage: '[guardar decision|convencion|solucion TEXTO | corregir ID TEXTO | quitar ID]', description: t('Inspecciona y corrige la memoria confirmada del proyecto.'), session: true },
 		{ name: 'skill', usage: 'NOMBRE [pedido]', description: t('Aplica una skill nativa o del proyecto a tu pedido: su contenido llega a la IA como convenciones, nunca como permisos.'), session: true },
 		{ name: 'doctor', description: t('Revisa la m\u00e1quina y el proyecto (Node, gestor de paquetes, git, Docker, disco) y dice c\u00f3mo arreglar cada problema.'), session: true },
@@ -269,6 +271,7 @@ async function runLeaseCommand(deps: SessionCommandDeps, words: string[]): Promi
 /** Runs a command that needs the conversation; `undefined` when `action` is not one of them. */
 export async function runSessionCommand(deps: SessionCommandDeps, action: string, words: string[], root: string, session: HarnessChatSession): Promise<string | undefined> {
 	if (action === 'memoria') { return runProjectMemoryCommand(words, root, session, deps.t); }
+	if (action === 'lola') { return runLolaCommand(words, session.lola, () => session.lolaLesson(), deps.t); }
 	if (action === 'integraciones') { return deps.integrations?.command(root, words, deps.t) ?? deps.t('Las integraciones no est\u00e1n disponibles en esta ventana.'); }
 	const { t } = deps;
 	const home = deps.home ?? os.homedir();

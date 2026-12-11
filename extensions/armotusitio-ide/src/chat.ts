@@ -898,7 +898,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 				const listeners = participantObservers.get(key); listeners?.delete(observer); if (!listeners?.size) { participantObservers.delete(key); }
 			}
 		});
-		participant.iconPath = vscode.Uri.joinPath(context.extensionUri, 'resources', 'logo.png');
+		participant.iconPath = vscode.Uri.joinPath(context.extensionUri, 'resources', 'lola.png');
 		context.subscriptions.push(participant);
 	}
 	const resources = vscode.Uri.joinPath(context.extensionUri, 'resources');
@@ -909,7 +909,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 		current.webview.options = surfaceOptions;
 		const nonce = randomBytes(24).toString('base64');
 		const uri = (name: any) => current.webview.asWebviewUri(vscode.Uri.joinPath(resources, name)).toString();
-		current.webview.html = `<!doctype html><html lang="es-AR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${current.webview.cspSource} data:; style-src ${current.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri('chat.css')}"><title>Lola</title></head><body><div id="app" class="chat-app" data-logo="${uri('logo.png')}"></div><script nonce="${nonce}" src="${current.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'dist', 'chat.js'))}"></script></body></html>`;
+		current.webview.html = `<!doctype html><html lang="es-AR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${current.webview.cspSource} data:; style-src ${current.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri('chat.css')}"><title>Lola</title></head><body><div id="app" class="chat-app" data-logo="${uri('lola.png')}"></div><script nonce="${nonce}" src="${current.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'dist', 'chat.js'))}"></script></body></html>`;
 		const subscriptions = [current.webview.onDidReceiveMessage((raw: unknown) => {
 			// The webview is the untrusted side: only a known action made of plain data is dispatched (audit P09).
 			const message = parseChatMessage(raw);
