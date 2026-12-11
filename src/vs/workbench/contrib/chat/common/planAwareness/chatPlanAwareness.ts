@@ -438,33 +438,6 @@ export function getPlanFacts(summary: IPlanSummary, language: string): IPlanFact
 }
 
 /**
- * What a plan shows, for telemetry. Strings, so that one event can tell which
- * facts the user saw and what they picked from them.
- */
-export interface IPlanTelemetry {
-	/** What the first fact says about usage: `credits` or `premiumRequests` for an amount, `unlimited`, `organizationCovered` or `none`. */
-	readonly planCredits: string;
-	/** The models or model families the plan lists, comma-separated in display order. */
-	readonly planModels: string;
-	/** The harnesses the plan lists, comma-separated in display order. */
-	readonly planHarnesses: string;
-}
-
-/**
- * What the given facts of a plan show, for telemetry. Never includes the amount
- * of credits.
- */
-export function getPlanTelemetry(summary: IPlanSummary, facts: readonly IPlanFact[]): IPlanTelemetry {
-	const choices = (kind: IPlanFactChoices['kind']) => facts.find(fact => fact.choices?.kind === kind)?.choices?.names.join(',') ?? '';
-	const credits = summary.credits;
-	return {
-		planCredits: !credits ? 'none' : credits.kind === 'remaining' ? credits.unit : credits.kind,
-		planModels: choices('model'),
-		planHarnesses: choices('harness'),
-	};
-}
-
-/**
  * The AI credits of the plan in one sentence, with the amount emphasized, for
  * hints that have room for one line, for example
  * `You have **10,000 AI credits** available, paid by your organization.`
@@ -1102,6 +1075,14 @@ export interface IPlanSuggestionsContext {
 }
 
 /**
+ * Whether suggestions apply to a paid user with Copilot enabled, whatever the
+ * settings say: the user sent no Copilot request in {@link PLAN_SUGGESTIONS_INACTIVE_DAYS} days.
+ */
+export function isPlanSuggestionsTarget(recentChatRequests: readonly number[] | undefined, now: number): boolean {
+	return isCopilotHardlyUsed(recentChatRequests, now, PLAN_SUGGESTIONS_INACTIVE_DAYS, 1);
+}
+
+/**
  * Decides whether suggestions apply to a paid user with Copilot enabled. Every
  * suggestion requires this, so the experiment arms start to differ from here on,
  * and it logs the experiment trigger for the same users in every arm. The trigger
@@ -1109,11 +1090,36 @@ export interface IPlanSuggestionsContext {
  * where only the treatment runs any code of this feature.
  */
 export function shouldShowPlanSuggestions(context: IPlanSuggestionsContext, telemetryService: ITelemetryService): boolean {
-	if (!isCopilotHardlyUsed(context.recentChatRequests, context.now, PLAN_SUGGESTIONS_INACTIVE_DAYS, 1)) {
+	if (!isPlanSuggestionsTarget(context.recentChatRequests, context.now)) {
 		return false;
 	}
 	logSettingExperimentTrigger(telemetryService, PLAN_SUGGESTIONS_SETTING_ID);
 	return context.enabled;
+}
+
+/**
+ * Which of the suggestions that {@link PLAN_SUGGESTIONS_SETTING_ID} shows are
+ * turned on: a map of suggestion id to whether it shows. An experiment-controlled
+ * object setting whose keys experiments assign separately, so an experiment can
+ * show one suggestion without the others.
+ */
+export const PLAN_SUGGESTION_KINDS_SETTING_ID = 'chat.planAwareness.suggestions';
+
+/** The suggestions that {@link PLAN_SUGGESTION_KINDS_SETTING_ID} turns on and off. */
+export const PLAN_SUGGESTION_IDS: readonly PlanNudgeId[] = [
+	PlanNudgeId.AgentUsageLimit,
+	PlanNudgeId.ReviewChanges,
+	PlanNudgeId.SearchFallback,
+];
+
+/**
+ * The suggestions that are turned on, from the value of {@link PLAN_SUGGESTION_KINDS_SETTING_ID}.
+ * A suggestion is on unless the setting turns it off, so that a missing key or an
+ * invalid value doesn't hide it.
+ */
+export function parsePlanSuggestionKinds(value: unknown): ReadonlySet<PlanNudgeId> {
+	const map = typeof value === 'object' && value !== null ? value as { readonly [id: string]: unknown } : {};
+	return new Set(PLAN_SUGGESTION_IDS.filter(id => map[id] !== false));
 }
 
 //#endregion
