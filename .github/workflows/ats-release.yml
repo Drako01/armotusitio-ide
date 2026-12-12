@@ -259,10 +259,16 @@ jobs:
         run: |
           $keyPath = Join-Path $env:RUNNER_TEMP 'ats-release-private.pem'
           if (Test-Path -LiteralPath $keyPath) { Remove-Item -LiteralPath $keyPath -Force }
-  # Manual-only supplemental downloads. Keep the signed update manifest unchanged
-  # and reuse the exclusive release workflow and its concurrency group.
+  # Supplemental macOS downloads are independent of the Windows/Linux/Store release.
+  # Start automatically after a successful normal publication; retain manual backfill.
+  # Rehearsals and sin-release merges never publish macOS assets.
   mac-resolve:
-    if: github.event_name == 'workflow_dispatch' && (inputs.mac_release_tag != '' || inputs.mac_publish)
+    needs: [prepare, windows-and-publish]
+    if: >-
+      always() && !cancelled() && (
+      (github.event_name == 'workflow_dispatch' && (inputs.mac_release_tag != '' || inputs.mac_publish)) ||
+      (github.ref == 'refs/heads/main' && github.event.action != 'labeled' &&
+      needs.prepare.result == 'success' && needs.windows-and-publish.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -272,21 +278,33 @@ jobs:
       commit: ${{ steps.release.outputs.commit }}
       version: ${{ steps.release.outputs.version }}
       release_id: ${{ steps.release.outputs.release_id }}
+      publish: ${{ steps.release.outputs.publish }}
     steps:
       - name: Resolve a published stable release
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.mac_release_tag }}
-          PUBLISH: ${{ inputs.mac_publish }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' && (inputs.mac_release_tag != '' || inputs.mac_publish) }}
+          MANUAL_TAG: ${{ inputs.mac_release_tag }}
+          MANUAL_PUBLISH: ${{ inputs.mac_publish }}
+          PREPARED_TAG: ${{ needs.prepare.outputs.tag }}
+          PREPARED_COMMIT: ${{ needs.prepare.outputs.commit }}
           STORE_TAG: ${{ inputs.store_release_tag }}
           STORE_CHECK: ${{ inputs.store_check_only }}
         run: |
           set -euo pipefail
           [[ "$GITHUB_REPOSITORY" == Drako01/armotusitio-ide ]]
+          if [[ "$MANUAL" == true ]]; then
+            TAG="$MANUAL_TAG"
+            PUBLISH="$MANUAL_PUBLISH"
+            [[ -z "$STORE_TAG" && "$STORE_CHECK" == false ]]
+          else
+            TAG="$PREPARED_TAG"
+            PUBLISH=true
+            [[ "$PREPARED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          fi
           [[ "$TAG" =~ ^ats-v([0-9]+\.[0-9]+\.[0-9]+)-r([1-9][0-9]*)$ ]]
           version="${BASH_REMATCH[1]}-r${BASH_REMATCH[2]}"
-          [[ -z "$STORE_TAG" && "$STORE_CHECK" == false ]]
           if [[ "$PUBLISH" == true ]]; then
             [[ "$GITHUB_REF" == refs/heads/main ]]
           fi
@@ -295,6 +313,9 @@ jobs:
           commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
           [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
           [[ "$(jq -r .target_commitish <<< "$release")" == "$commit" ]]
+          if [[ "$MANUAL" != true ]]; then
+            [[ "$commit" == "$PREPARED_COMMIT" ]]
+          fi
           if [[ "$PUBLISH" == true ]]; then
             jq -e '.immutable != true' <<< "$release"
           fi
@@ -303,6 +324,7 @@ jobs:
             echo "commit=$commit"
             echo "version=$version"
             echo "release_id=$(jq -r .id <<< "$release")"
+            echo "publish=$PUBLISH"
           } >> "$GITHUB_OUTPUT"
   mac-build:
     needs: mac-resolve
@@ -405,7 +427,7 @@ jobs:
           retention-days: 2
   mac-publish:
     needs: [mac-resolve, mac-build]
-    if: inputs.mac_publish && github.ref == 'refs/heads/main'
+    if: needs.mac-resolve.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
