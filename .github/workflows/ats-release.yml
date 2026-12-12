@@ -9,6 +9,16 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      mac_release_tag:
+        description: 'macOS only: existing stable release tag (empty keeps normal release behavior)'
+        required: false
+        type: string
+        default: ''
+      mac_publish:
+        description: 'macOS only: attach verified ZIPs (false keeps CI artifacts only)'
+        required: false
+        type: boolean
+        default: false
       store_release_tag:
         description: 'MSIX only: published stable tag (empty builds a full release)'
         required: false
@@ -35,7 +45,7 @@ jobs:
   prepare:
     # PRs from this repository only; fork PRs never build. The label sin-release opts a merged PR out.
     if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.store_release_tag == '' && !inputs.store_check_only) || (github.event.pull_request.head.repo.full_name == github.repository && (
+      (github.event_name == 'workflow_dispatch' && inputs.mac_release_tag == '' && !inputs.mac_publish && inputs.store_release_tag == '' && !inputs.store_check_only) || (github.event.pull_request.head.repo.full_name == github.repository && (
       (github.event.action == 'closed' && github.event.pull_request.merged == true && !contains(github.event.pull_request.labels.*.name, 'sin-release'))
       || (github.event.action == 'labeled' && github.event.label.name == 'probar-release')))
     runs-on: ubuntu-24.04
@@ -249,11 +259,230 @@ jobs:
         run: |
           $keyPath = Join-Path $env:RUNNER_TEMP 'ats-release-private.pem'
           if (Test-Path -LiteralPath $keyPath) { Remove-Item -LiteralPath $keyPath -Force }
+  # Supplemental macOS downloads are independent of the Windows/Linux/Store release.
+  # Start automatically after a successful normal publication; retain manual backfill.
+  # Rehearsals and sin-release merges never publish macOS assets.
+  mac-resolve:
+    needs: [prepare, windows-and-publish]
+    if: >-
+      always() && !cancelled() && (
+      (github.event_name == 'workflow_dispatch' && (inputs.mac_release_tag != '' || inputs.mac_publish)) ||
+      (github.ref == 'refs/heads/main' && github.event.action != 'labeled' &&
+      needs.prepare.result == 'success' && needs.windows-and-publish.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.release.outputs.commit }}
+      version: ${{ steps.release.outputs.version }}
+      release_id: ${{ steps.release.outputs.release_id }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - name: Resolve a published stable release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANUAL: ${{ github.event_name == 'workflow_dispatch' && (inputs.mac_release_tag != '' || inputs.mac_publish) }}
+          MANUAL_TAG: ${{ inputs.mac_release_tag }}
+          MANUAL_PUBLISH: ${{ inputs.mac_publish }}
+          PREPARED_TAG: ${{ needs.prepare.outputs.tag }}
+          PREPARED_COMMIT: ${{ needs.prepare.outputs.commit }}
+          STORE_TAG: ${{ inputs.store_release_tag }}
+          STORE_CHECK: ${{ inputs.store_check_only }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == Drako01/armotusitio-ide ]]
+          if [[ "$MANUAL" == true ]]; then
+            TAG="$MANUAL_TAG"
+            PUBLISH="$MANUAL_PUBLISH"
+            [[ -z "$STORE_TAG" && "$STORE_CHECK" == false ]]
+          else
+            TAG="$PREPARED_TAG"
+            PUBLISH=true
+            [[ "$PREPARED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          fi
+          [[ "$TAG" =~ ^ats-v([0-9]+\.[0-9]+\.[0-9]+)-r([1-9][0-9]*)$ ]]
+          version="${BASH_REMATCH[1]}-r${BASH_REMATCH[2]}"
+          if [[ "$PUBLISH" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]]
+          fi
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          jq -e --arg tag "$TAG" '.tag_name == $tag and .draft == false and .prerelease == false' <<< "$release"
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)
+          [[ "$commit" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$(jq -r .target_commitish <<< "$release")" == "$commit" ]]
+          if [[ "$MANUAL" != true ]]; then
+            [[ "$commit" == "$PREPARED_COMMIT" ]]
+          fi
+          if [[ "$PUBLISH" == true ]]; then
+            jq -e '.immutable != true' <<< "$release"
+          fi
+          {
+            echo "tag=$TAG"
+            echo "commit=$commit"
+            echo "version=$version"
+            echo "release_id=$(jq -r .id <<< "$release")"
+            echo "publish=$PUBLISH"
+          } >> "$GITHUB_OUTPUT"
+  mac-build:
+    needs: mac-resolve
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+          - arch: x64
+            runner: macos-15-intel
+    env:
+      VSCODE_ARCH: ${{ matrix.arch }}
+      npm_config_arch: ${{ matrix.arch }}
+      npm_config_foreground_scripts: 'true'
+      PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+      ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+      FOUNDRY_LOCAL_SKIP_INSTALL: '1'
+      GYP_DEFINES: 'kerberos_use_rtld=false'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ needs.mac-resolve.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/setup-pnpm
+      - name: Install native dependencies from the release lockfiles
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SOURCE_COMMIT: ${{ needs.mac-resolve.outputs.commit }}
+        run: |
+          set -euo pipefail
+          test "$(node -p process.arch)" = "$VSCODE_ARCH"
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          xcode-select -p
+          python3 -m pip install --break-system-packages setuptools
+          pnpm run preinstall
+          for attempt in 1 2 3; do
+            if pnpm install --frozen-lockfile; then break; fi
+            if [[ "$attempt" == 3 ]]; then exit 1; fi
+            sleep 10
+          done
+          npm ci --prefix extensions/armotusitio-ide --ignore-scripts --omit=optional --no-audit --no-fund
+          (cd extensions/copilot && node node_modules/tsx/dist/cli.mjs script/postinstall.ts)
+      - name: Build the branded macOS client
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pnpm run gulp "vscode-darwin-$VSCODE_ARCH"
+      - name: Verify, ad-hoc sign and archive the app
+        env:
+          SOURCE_COMMIT: ${{ needs.mac-resolve.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.mac-resolve.outputs.version }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          apps=(../VSCode-darwin-"$VSCODE_ARCH"/*.app)
+          [[ "${#apps[@]}" == 1 ]]
+          app="${apps[0]}"
+          product="$app/Contents/Resources/app/product.json"
+          node --input-type=module -e '
+            import fs from "node:fs";
+            const p = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            if (p.commit !== process.env.SOURCE_COMMIT || p.quality !== "stable" ||
+                p.nameShort !== "ArmotuSitio IDE" || p.version !== process.env.RELEASE_VERSION.split("-r")[0])
+              throw Error("Packaged product identity mismatch");
+          ' "$product"
+          test -d "$app/Contents/Resources/app/extensions/armotusitio-ide"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          binary="$app/Contents/MacOS/$executable"
+          expected="$VSCODE_ARCH"
+          if [[ "$expected" == x64 ]]; then expected=x86_64; fi
+          lipo -verify_arch "$expected" "$binary"
+          codesign --force --deep --sign - "$app"
+          codesign --verify --deep --strict "$app"
+          mkdir -p .build/macos-release
+          zip="$PWD/.build/macos-release/ArmotuSitio-IDE-$RELEASE_VERSION-mac-$VSCODE_ARCH.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+          unzip -tq "$zip"
+          smoke=$(mktemp -d)
+          trap 'rm -rf "$smoke"' EXIT
+          ditto -x -k "$zip" "$smoke"
+          extracted="$smoke/$(basename "$app")"
+          codesign --verify --deep --strict "$extracted"
+          "$extracted/Contents/Resources/app/bin/code" --version | tee "$smoke/version.txt"
+          grep -Fx "$SOURCE_COMMIT" "$smoke/version.txt"
+          (cd .build/macos-release && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
+          test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ats-mac-${{ matrix.arch }}
+          path: .build/macos-release/*
+          if-no-files-found: error
+          retention-days: 2
+  mac-publish:
+    needs: [mac-resolve, mac-build]
+    if: needs.mac-resolve.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: ats-mac-*
+          path: mac-assets
+          merge-multiple: true
+      - name: Append verified downloads without replacing any release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.mac-resolve.outputs.tag }}
+          SOURCE_COMMIT: ${{ needs.mac-resolve.outputs.commit }}
+          RELEASE_VERSION: ${{ needs.mac-resolve.outputs.version }}
+          RELEASE_ID: ${{ needs.mac-resolve.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          cd mac-assets
+          files=()
+          for arch in arm64 x64; do
+            file="ArmotuSitio-IDE-$RELEASE_VERSION-mac-$arch.zip"
+            [[ -s "$file" && -s "$file.sha256" ]]
+            [[ "$(sha256sum "$file")" == "$(cat "$file.sha256")" ]]
+            files+=("$file")
+          done
+          sha256sum "${files[@]}" > SHA256SUMS-macos.txt
+          files+=(SHA256SUMS-macos.txt)
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          jq -e --arg id "$RELEASE_ID" --arg commit "$SOURCE_COMMIT" '.id == ($id|tonumber) and .target_commitish == $commit and .draft == false and .prerelease == false and .immutable != true' <<< "$release"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$SOURCE_COMMIT"
+          missing=()
+          for file in "${files[@]}"; do
+            expected="sha256:$(sha256sum "$file" | cut -d ' ' -f1)"
+            existing=$(jq -r --arg name "$file" '.assets[] | select(.name == $name) | .digest // "unknown"' <<< "$release")
+            if [[ -z "$existing" ]]; then missing+=("$file")
+            elif [[ "$existing" != "$expected" ]]; then
+              echo "::error::Existing release asset differs: $file. Refusing to replace it."
+              exit 1
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            gh release upload "$TAG" "${missing[@]}" --repo "$GITHUB_REPOSITORY"
+          fi
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG")
+          for file in "${files[@]}"; do
+            expected="sha256:$(sha256sum "$file" | cut -d ' ' -f1)"
+            jq -e --arg name "$file" --arg digest "$expected" 'any(.assets[]; .name == $name and .digest == $digest and .state == "uploaded")' <<< "$release"
+          done
   store-msix:
     needs: [prepare, windows-and-publish]
     # A GITHUB_TOKEN-created release does not emit another workflow run: use the dependency path too.
     if: >-
-      always() && !cancelled() && (
+      always() && !cancelled() && (github.event_name != 'workflow_dispatch' || (inputs.mac_release_tag == '' && !inputs.mac_publish)) && (
       (github.event_name == 'workflow_dispatch' && inputs.store_release_tag != '') ||
       (github.event_name == 'release' && github.event.release.prerelease == false) ||
       (needs.windows-and-publish.result == 'success' && github.event.action != 'labeled'))
@@ -291,7 +520,7 @@ jobs:
     # microsoft-store environment. Free Partner Center API access only; no paid service is involved.
     # store_check_only signs in and reports the Store status without packaging or submitting (credential check).
     if: >-
-      always() && !cancelled() && vars.ATS_STORE_PRODUCT_ID != '' && (needs.store-msix.result == 'success'
+      always() && !cancelled() && (github.event_name != 'workflow_dispatch' || (inputs.mac_release_tag == '' && !inputs.mac_publish)) && vars.ATS_STORE_PRODUCT_ID != '' && (needs.store-msix.result == 'success'
       || (github.event_name == 'workflow_dispatch' && inputs.store_check_only))
     runs-on: windows-2022
     environment: microsoft-store
