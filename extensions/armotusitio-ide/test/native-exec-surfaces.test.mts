@@ -15,7 +15,7 @@ import { createCommandPolicy } from '../src/native-command-policy.ts';
 import type { PermissionSet } from '../src/native-permissions.ts';
 import type { ApprovalAnswer } from '../src/native-permissions-types.ts';
 
-const allowAll: PermissionSet = { preset: 'dev', warnings: [], describe: () => [], decide: () => ({ decision: 'allow', source: 'user' }) };
+const allowAll: PermissionSet = { preset: 'dev', warnings: [], describe: () => [], rules: () => ({ allow: [], ask: [], deny: [] }), decide: () => ({ decision: 'allow', source: 'user' }) };
 const manifest = (scripts: Record<string, string>, extra: Record<string, unknown> = {}) => JSON.stringify({ name: 'fixture', version: '1.0.0', scripts, ...extra });
 
 async function withProject(work: (input: { root: string; storage: string; file: string }) => Promise<void>): Promise<void> {

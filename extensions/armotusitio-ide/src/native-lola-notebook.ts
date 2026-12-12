@@ -40,6 +40,8 @@ export interface NotebookExample {
 	teachersAgree?: boolean;
 	/** What the shadow classifier predicted for this request, to measure it against the outcome. */
 	shadow?: TaskRoute;
+	/** What Lola's own local model proposed in shadow (A4). */
+	local?: TaskRoute;
 }
 export interface Preference { id: string; text: string; status: 'proposed' | 'approved' | 'rejected'; at: string }
 interface NotebookFile { version: 1; examples: NotebookExample[]; preferences: Preference[]; teaching: { day: string; calls: number }; lessons: Array<{ at: string; summary: string }> }
@@ -80,7 +82,7 @@ export class LolaNotebook {
 	}
 
 	/** A1: a validated decision, saved as `dudoso` with the secrets masked. */
-	async remember(input: { conversationId?: string; request: string; form: DecisionForm; provider?: string; source?: ExampleSource; teachersAgree?: boolean; shadow?: TaskRoute }): Promise<NotebookExample> {
+	async remember(input: { conversationId?: string; request: string; form: DecisionForm; provider?: string; source?: ExampleSource; teachersAgree?: boolean; shadow?: TaskRoute; local?: TaskRoute }): Promise<NotebookExample> {
 		const example: NotebookExample = {
 			id: randomUUID(), at: this.now().toISOString(), request: redactSecrets(input.request).slice(0, MAX_REQUEST), route: input.form.route,
 			label: 'dudoso', source: input.source ?? 'real',
@@ -91,7 +93,8 @@ export class LolaNotebook {
 			...(input.form.reason ? { reason: redactSecrets(input.form.reason).slice(0, 300) } : {}),
 			...(input.provider ? { provider: input.provider } : {}),
 			...(input.teachersAgree !== undefined ? { teachersAgree: input.teachersAgree } : {}),
-			...(input.shadow ? { shadow: input.shadow } : {})
+			...(input.shadow ? { shadow: input.shadow } : {}),
+			...(input.local ? { local: input.local } : {})
 		};
 		await this.update(book => { book.examples.push(example); });
 		return example;
@@ -101,9 +104,9 @@ export class LolaNotebook {
 	 * Labels the latest open example of a conversation by its outcome: a finished task confirms it, a cancelled one
 	 * discards it. Only the outcome or the user confirms; a teacher never does (teachers' limit 1).
 	 */
-	async settle(conversationId: string, outcome: 'confirmed' | 'descartado'): Promise<NotebookExample | undefined> {
+	async settle(conversationId: string, outcome: 'confirmed' | 'descartado', routes?: readonly TaskRoute[]): Promise<NotebookExample | undefined> {
 		return this.update(book => {
-			const example = [...book.examples].reverse().find(item => item.conversationId === conversationId && item.label === 'dudoso' && item.source === 'real');
+			const example = [...book.examples].reverse().find(item => item.conversationId === conversationId && item.label === 'dudoso' && item.source === 'real' && (!routes || routes.includes(item.route)));
 			if (example) { example.label = outcome; }
 			return example ? { ...example } : undefined;
 		});
@@ -235,7 +238,18 @@ export class RouteClassifier {
 }
 
 /** Shadow accuracy against the outcome: confirmed real and approved exam cases only, never practice. */
-export function shadowAccuracy(examples: readonly NotebookExample[]): { measured: number; right: number } {
-	const measured = examples.filter(item => item.shadow && item.label === 'confirmed' && (item.source === 'real' || item.source === 'exam'));
-	return { measured: measured.length, right: measured.filter(item => item.shadow === item.route).length };
+export function shadowAccuracy(examples: readonly NotebookExample[], guess: 'shadow' | 'local' = 'shadow'): { measured: number; right: number } {
+	const measured = examples.filter(item => item[guess] && item.label === 'confirmed' && (item.source === 'real' || item.source === 'exam'));
+	return { measured: measured.length, right: measured.filter(item => item[guess] === item.route).length };
+}
+
+/**
+ * A4: the confirmed real examples as training lines (one JSON object per line, prompt and expected form) for tuning a
+ * small local model outside the IDE. Requests are already masked when stored; nothing dubious or discarded is included.
+ */
+export function trainingSet(examples: readonly NotebookExample[]): string {
+	return examples.filter(item => item.label === 'confirmed' && item.source === 'real').map(item => JSON.stringify({
+		prompt: item.request,
+		completion: { route: item.route, ...(item.continues ? { continues: true } : {}), ...(item.delivery ? { delivery: item.delivery } : {}), ...(item.needs ? { needs: item.needs } : {}) }
+	})).join('\n');
 }

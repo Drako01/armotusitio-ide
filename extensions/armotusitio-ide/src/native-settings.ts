@@ -123,6 +123,11 @@ export class HarnessSettings {
 		return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 20;
 	}
 
+	/** Lola's own local model in shadow (A4): an address on this machine and a model name; empty is off. */
+	localModel(): { url: string; model: string } {
+		return { url: this.section().get<string>('localModelUrl', '') ?? '', model: this.section().get<string>('localModelName', '') ?? '' };
+	}
+
 	/** Lola's collector: `auto`, `ask` or `off`. */
 	storageCleanup(): 'auto' | 'ask' | 'off' {
 		const value = this.section().get<string>('storageCleanup', 'auto');

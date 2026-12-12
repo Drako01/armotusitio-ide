@@ -15,7 +15,7 @@ import type { PermissionSet } from '../src/native-permissions.ts';
 import type { ApprovalDraft } from '../src/native-approval.ts';
 import type { PermissionDecision } from '../src/native-permissions-types.ts';
 
-const permissionsOf = (decision: PermissionDecision): PermissionSet => ({ preset: 'dev', warnings: [], describe: () => [], decide: () => ({ decision, source: 'user' }) });
+const permissionsOf = (decision: PermissionDecision): PermissionSet => ({ preset: 'dev', warnings: [], describe: () => [], rules: () => ({ allow: [], ask: [], deny: [] }), decide: () => ({ decision, source: 'user' }) });
 
 async function withProject(work: (input: { root: string; config: RunnerConfig }) => Promise<void>): Promise<void> {
 	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-terminal-')));

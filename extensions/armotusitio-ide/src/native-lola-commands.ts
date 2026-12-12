@@ -8,7 +8,7 @@
  * ask for the weekly class. Everything shown comes from local data; nothing here asks a model except `clase`.
  */
 import type { LolaPorts } from './native-chat-session.ts';
-import { shadowAccuracy } from './native-lola-notebook.ts';
+import { shadowAccuracy, trainingSet } from './native-lola-notebook.ts';
 import type { DecisionEvent } from './native-task-ledger.ts';
 
 type Translate = (text: string, ...args: string[]) => string;
@@ -25,7 +25,7 @@ export function decisionHealth(events: readonly DecisionEvent[]): { total: numbe
 	};
 }
 
-export async function runLolaCommand(words: readonly string[], lola: LolaPorts | undefined, lesson: () => Promise<string | undefined>, t: Translate): Promise<string> {
+export async function runLolaCommand(words: readonly string[], lola: LolaPorts | undefined, lesson: () => Promise<string | undefined>, t: Translate, denials: ReadonlyArray<[string, number]> = []): Promise<string> {
 	const notebook = lola?.notebook;
 	if (!lola || !notebook) { return t('Lola no est\u00e1 disponible en esta ventana.'); }
 	const [action, verb, id] = words;
@@ -42,18 +42,25 @@ export async function runLolaCommand(words: readonly string[], lola: LolaPorts |
 	}
 	if (action === 'borrar' && verb === 'todo') { await notebook.clear(); return t('Borr\u00e9 todo lo que aprendi\u00f3 Lola en este proyecto.'); }
 	const book = await notebook.read();
+	if (action === 'exportar' && verb === 'entrenamiento') {
+		const lines = trainingSet(book.examples);
+		return lines ? t('Ejemplos confirmados para entrenar el modelo propio de Lola (uno por l\u00ednea, ya sin secretos):') + '\n\n```jsonl\n' + lines.slice(0, 60_000) + '\n```' : t('Todav\u00eda no hay ejemplos confirmados para entrenar.');
+	}
 	if (action === 'exportar') { return '```json\n' + JSON.stringify({ examples: book.examples, preferences: book.preferences, lessons: book.lessons }, undefined, 2).slice(0, 60_000) + '\n```'; }
 	const by = (label: string) => book.examples.filter(item => item.label === label).length;
 	const shadow = shadowAccuracy(book.examples);
+	const local = shadowAccuracy(book.examples, 'local');
 	const health = decisionHealth(await lola.log.read());
 	const proposed = book.preferences.filter(item => item.status === 'proposed');
 	return [
 		t('Lo que aprendi\u00f3 Lola en este proyecto: {0} ejemplos ({1} confirmados, {2} dudosos, {3} descartados); {4} de pr\u00e1ctica de las maestras.', String(book.examples.length), String(by('confirmed')), String(by('dudoso')), String(by('descartado')), String(book.examples.filter(item => item.source === 'practice').length)),
+		...(local.measured ? [t('Su modelo local, en sombra, acert\u00f3 la ruta {0} de {1} veces.', String(local.right), String(local.measured))] : []),
 		shadow.measured ? t('En sombra acert\u00f3 la ruta {0} de {1} veces (no decide nada todav\u00eda).', String(shadow.right), String(shadow.measured)) : t('En sombra todav\u00eda no hay casos confirmados para medir.'),
 		t('Decisiones: {0}. Al primer intento: {1}; corregidas por la misma IA: {2}; por la otra IA: {3}; sin decisi\u00f3n: {4}; desacuerdos de la doble opini\u00f3n: {5}.', String(health.total), String(health.first), String(health.corrected), String(health.other), String(health.none), String(health.disagreements)),
 		...(health.topNeeds.length ? [t('Permisos m\u00e1s pedidos: {0}.', health.topNeeds.map(([need, count]) => need + ' (' + count + ')').join(', '))] : []),
+		...(denials.length ? [t('Comandos que m\u00e1s se negaron: {0}. Si los us\u00e1s seguido, permitilos con /permisos.', denials.map(([command, count]) => command + ' (' + count + ')').join(', '))] : []),
 		...(proposed.length ? [t('Preferencias propuestas (aprob\u00e1 con /lola preferencias aprobar ID):'), ...proposed.map(item => '- ' + item.id + ': ' + item.text)] : []),
 		...(book.lessons.length ? [t('\u00daltima clase: {0}', book.lessons.at(-1)!.summary)] : []),
-		t('Comandos: /lola clase, /lola ejemplo confirmar|descartar|borrar ID, /lola exportar, /lola borrar todo.')
+		t('Comandos: /lola clase, /lola ejemplo confirmar|descartar|borrar ID, /lola exportar, /lola exportar entrenamiento, /lola borrar todo.')
 	].join('\n');
 }

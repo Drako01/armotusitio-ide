@@ -22,11 +22,11 @@ import { DecisionLog, decisionsPrompt, type Decision } from './native-decisions.
 import { classifyRun } from './native-run-outcome.ts';
 import { classifyGateFailure, failureSignature, REPAIRABLE, type ClassifiedFailure, type EvidenceEntry, type GateFailure } from './native-task-evidence.ts';
 import { ROUTE_CONTRACT, scopeOverrun, withoutRouteBlock, type TaskRouting } from './native-task-router.ts';
-import { correctionRequest, disagreements, needsSecondOpinion, parseDecisionForm, taskText, verifyGrants, type DecisionForm } from './native-decision-form.ts';
+import { correctionRequest, disagreements, needsSecondOpinion, parseDecisionForm, taskText, verifyGrants, type DecisionForm, type TaskRoute } from './native-decision-form.ts';
 import { contextPackage, type ContextFacts, type DecisionRung, type RouteDecisionLog, type SecondOpinion, type TaskLedger } from './native-task-ledger.ts';
 import type { GoalEnd } from './native-goal-integration.ts';
 import type { LolaNotebook } from './native-lola-notebook.ts';
-import { hasRecoveryHint, recoveryHint } from './native-error-catalog.ts';
+import { hasRecoveryHint, recoveryAction, recoveryHint } from './native-error-catalog.ts';
 import type { ActivityActionId, ActivityItem } from './native-activity-feed.ts';
 import type { RunDiffSummary, RunFileChange } from './native-run-diff.ts';
 import { summarizeSteps, upsertStep, type AgentTodo, type ChatStep } from './native-run-steps.ts';
@@ -149,12 +149,14 @@ export interface LolaPorts {
 	secondOpinion(): boolean;
 	/** Branch, merge in progress and uncommitted changes of the project, for the context package and R4. */
 	git?(): Promise<ContextFacts['git']>;
+	/** The user's permission rules, the extensions available and the goals running now (R6, L6). */
+	facts?(): Promise<Pick<ContextFacts, 'rules' | 'extensions' | 'goals'>>;
 	/** Approved user preferences and similar confirmed past decisions (A2). */
 	memory?(request: string): Promise<{ preferences: string[]; examples: string[] }>;
 	/** Called once per validated decision so the notebook (A1) can keep it. */
 	learned?(event: { conversationId: string; request: string; form: DecisionForm; rung: DecisionRung; provider: NativeProvider; teachersAgree?: boolean }): Promise<void>;
-	/** The outcome that confirms or discards the conversation's latest example (A1). */
-	settled?(conversationId: string, outcome: 'confirmed' | 'descartado'): Promise<void>;
+	/** The outcome that confirms or discards the conversation's latest example (A1), optionally only of these routes. */
+	settled?(conversationId: string, outcome: 'confirmed' | 'descartado', routes?: readonly TaskRoute[]): Promise<void>;
 	/** The weekly class (teachers): one read-only call within the daily cap; returns the summary for the user. */
 	lesson?(ask: (instruction: string) => Promise<string | undefined>): Promise<string | undefined>;
 	/** The notebook itself, for the user's `/lola` view (list, label, delete, export). */
@@ -628,6 +630,8 @@ export class HarnessChatSession {
 		if (index === -1) { throw Error('HARNESS_CHAT_MESSAGE_UNKNOWN'); }
 		const messages = this.conversation.messages;
 		const text = messages[index].text;
+		// A1: editing an earlier message corrects what the assistant understood.
+		await this.settleLola('descartado', ['answer', 'edit']);
 		const changedFiles = messages.slice(index).some(message => (message.run?.outcome?.diff.count ?? 0) > 0 && !message.run?.discarded);
 		const notice = chatMessage('notice', changedFiles
 			? this.t('Volviste a un mensaje anterior para editarlo. Los archivos que cambi\u00f3 la IA despu\u00e9s de ese mensaje siguen como est\u00e1n: si quer\u00e9s deshacerlos, us\u00e1 Puntos de restauraci\u00f3n (en el men\u00fa \u22ef) antes de enviar. La conversaci\u00f3n anterior qued\u00f3 en Sesiones guardadas.')
@@ -824,6 +828,8 @@ export class HarnessChatSession {
 		}
 		this.turnOk = false;
 		const provider = this.conversation.provider;
+		// A1: moving on without undoing confirms the previous answer or direct edit; goals settle by their own outcome.
+		await this.settleLola('confirmed', ['answer', 'edit']);
 		// Credentials pasted by mistake are neither stored nor sent to the provider.
 		const turnLength = this.conversation.messages.push(chatMessage('user', redactSecrets(body)));
 		// Mentioned file content is for this turn only: the history keeps the `@path` text, not the file. The notice is recorded
@@ -926,7 +932,7 @@ export class HarnessChatSession {
 			this.finish();
 			await this.execute(directPlan(task, decision.files), provider, writerInstruction);
 		} catch (error) {
-			this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
+			this.conversation.messages.push(this.errorMessage(error, { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
 		} finally {
 			this.finish();
 			await this.persist();
@@ -945,13 +951,14 @@ export class HarnessChatSession {
 		const lola = this.runtime.lola;
 		const key = this.ledgerKey();
 		if (!lola || !key) { return ''; }
-		const [tasks, git, memory] = await Promise.all([
+		const [tasks, git, memory, facts] = await Promise.all([
 			lola.ledger.list(key).catch(() => []),
 			lola.git?.().catch(() => undefined),
-			lola.memory?.(body).catch(() => undefined)
+			lola.memory?.(body).catch(() => undefined),
+			lola.facts?.().catch(() => undefined)
 		]);
 		const recentUserMessages = this.conversation.messages.filter(message => message.role === 'user').slice(-5).map(message => ({ id: message.id, text: message.text }));
-		return contextPackage({ tasks, recentUserMessages, ...(git ? { git } : {}), ...(memory ? { preferences: memory.preferences, examples: memory.examples } : {}) }) + '\n\n';
+		return contextPackage({ ...facts, tasks, recentUserMessages, ...(git ? { git } : {}), ...(memory ? { preferences: memory.preferences, examples: memory.examples } : {}) }) + '\n\n';
 	}
 
 	/**
@@ -982,9 +989,36 @@ export class HarnessChatSession {
 			form = fresh ? parseDecisionForm(fresh).form : undefined;
 			rung = 'other-provider';
 		}
+		// R3, last rung: fixed buttons; the user picks the route, Lola never guesses it.
+		if (!form) {
+			form = await this.chooseForm(this.t('Ninguna IA dej\u00f3 una decisi\u00f3n v\u00e1lida. \u00bfQu\u00e9 hago con tu pedido?'), [
+				[this.t('Solo responder'), { route: 'answer', reasons: [this.t('Lo elegiste con los botones.')] }],
+				[this.t('Hacer el cambio directo'), { route: 'edit', reasons: [this.t('Lo elegiste con los botones.')] }],
+				[this.t('Empezar un objetivo'), { route: 'goal', reasons: [this.t('Lo elegiste con los botones.')] }]
+			]);
+			rung = 'buttons';
+		}
 		if (!form) { return { rung: 'none', errors: first.errors }; }
+		form = await this.vetForm(lola, form, provider);
+		if (!lola.secondOpinion() || !needsSecondOpinion(form, { dirty: (await lola.git?.().catch(() => undefined))?.dirty })) { return { form, rung, secondOpinion: 'skipped' }; }
+		const opinion = await ask(other, instruction);
+		const second = opinion ? parseDecisionForm(opinion).form : undefined;
+		if (!second) { return { form, rung, secondOpinion: 'unavailable' }; }
+		const differ = disagreements(form, second);
+		if (!differ.length) { return { form, rung, secondOpinion: 'agree' }; }
+		// R4: they disagree on a critical field, so the user picks one of the two proposals.
+		const picked = await this.chooseForm(this.t('Claude y Codex no coinciden en c\u00f3mo seguir ({0}). \u00bfCu\u00e1l prefer\u00eds?', differ.join(', ')), [
+			[provider + ': ' + (form.reasons[0] ?? form.route).slice(0, 120), form],
+			[other + ': ' + (second.reasons[0] ?? second.route).slice(0, 120), second]
+		]);
+		if (picked) { return { form: picked === form ? form : await this.vetForm(lola, picked, other), rung: 'buttons', secondOpinion: 'disagree' }; }
+		this.conversation.messages.push(chatMessage('notice', this.t('Claude y Codex no coinciden en c\u00f3mo seguir ({0}), as\u00ed que no ejecut\u00e9 nada. {1} propone: {2}. {3} propone: {4}. Decime cu\u00e1l prefer\u00eds.', differ.join(', '), provider, form.reasons[0], other, second.reasons[0]), { tone: 'info', provider }));
+		return { rung, secondOpinion: 'disagree', notified: true, errors: differ.map(field => 'disagreement: ' + field) };
+	}
+
+	/** R2: a continuation must name an open task of this conversation; a grant must quote the user. */
+	private async vetForm(lola: LolaPorts, form: DecisionForm, provider: NativeProvider): Promise<DecisionForm> {
 		const key = this.ledgerKey();
-		// R2: a continuation must name an open task of this conversation; a grant must quote the user.
 		if (form.continues && key) {
 			const task = await lola.ledger.continuable(key, form.continues).catch(() => undefined);
 			form = { ...form, continues: task?.goalId ?? task?.id ?? '' };
@@ -996,14 +1030,14 @@ export class HarnessChatSession {
 			form = { ...form, grants: accepted };
 			if (rejected.length) { this.conversation.messages.push(chatMessage('notice', this.t('No tom\u00e9 {0} permiso(s) que la IA atribuy\u00f3 al chat: no est\u00e1n escritos en tus mensajes.', String(rejected.length)), { tone: 'info', provider, routine: true })); }
 		}
-		if (!lola.secondOpinion() || !needsSecondOpinion(form, { dirty: (await lola.git?.().catch(() => undefined))?.dirty })) { return { form, rung, secondOpinion: 'skipped' }; }
-		const opinion = await ask(other, instruction);
-		const second = opinion ? parseDecisionForm(opinion).form : undefined;
-		if (!second) { return { form, rung, secondOpinion: 'unavailable' }; }
-		const differ = disagreements(form, second);
-		if (!differ.length) { return { form, rung, secondOpinion: 'agree' }; }
-		this.conversation.messages.push(chatMessage('notice', this.t('Claude y Codex no coinciden en c\u00f3mo seguir ({0}), as\u00ed que no ejecut\u00e9 nada. {1} propone: {2}. {3} propone: {4}. Decime cu\u00e1l prefer\u00eds.', differ.join(', '), provider, form.reasons[0], other, second.reasons[0]), { tone: 'info', provider }));
-		return { rung, secondOpinion: 'disagree', notified: true, errors: differ.map(field => 'disagreement: ' + field) };
+		return form;
+	}
+
+	/** One question card with fixed options (R3, R4); `undefined` when the user does not answer. */
+	private async chooseForm(question: string, options: ReadonlyArray<[label: string, form: DecisionForm]>): Promise<DecisionForm | undefined> {
+		const answers = await this.requestQuestion([{ id: 'route', header: this.t('C\u00f3mo sigo'), question, options: options.map(([label]) => ({ label })), multiSelect: false, allowOther: false, secret: false }]);
+		const label = answers?.route?.[0];
+		return options.find(([option]) => option === label)?.[1];
 	}
 
 	/** Opens (or resumes, for a validated continuation) the ledger task of a goal (R5, L2). */
@@ -1041,6 +1075,12 @@ export class HarnessChatSession {
 			const outcome = await this.runtime.converse(provider, instruction, this.hooks(() => undefined), signal).catch(() => undefined);
 			return outcome?.status === 'passed' ? outcome.output : undefined;
 		});
+	}
+
+	/** A1: settles the latest open example of this conversation by a fixed rule; never fails the user's action. */
+	private async settleLola(outcome: 'confirmed' | 'descartado', routes: readonly TaskRoute[]): Promise<void> {
+		const key = this.ledgerKey();
+		if (key) { await this.runtime.lola?.settled?.(key, outcome, routes).catch(() => undefined); }
 	}
 
 	/** Lola's ports for the `/lola` command; undefined where Lola is not wired. */
@@ -1081,7 +1121,7 @@ export class HarnessChatSession {
 				if (this.activity || !this.queue.length) { return; }
 				this.turnOk = true;
 				return this.drainQueue();
-			}).catch(error => { this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: 'error', provider })); this.emit(); });
+			}).catch(error => { this.conversation.messages.push(this.errorMessage(error, { tone: 'error', provider })); this.emit(); });
 		};
 		this.goalActive = true;
 		try { result = await this.runtime.startGoal!(body, onEnd, routing); }
@@ -1227,6 +1267,8 @@ export class HarnessChatSession {
 		const reverted = message.run.reverted ?? [];
 		const chosen = diff.files.filter(file => !reverted.includes(file.path) && (!paths || paths.includes(file.path)));
 		if (!chosen.length) { throw Error('HARNESS_CHAT_RUN_NOT_CONTINUABLE'); }
+		// A1: undoing a direct edit discards the decision that produced it.
+		await this.settleLola('descartado', ['edit']);
 		const result = await this.runtime.discard({ ...diff, files: chosen });
 		message.run.reverted = [...reverted, ...result.discarded];
 		message.run.discarded = !paths || diff.files.every(file => message.run!.reverted!.includes(file.path));
@@ -1357,7 +1399,7 @@ export class HarnessChatSession {
 				if (this.holdOverrun(plan, changes.keys(), provider)) { break; }
 			}
 		} catch (error) {
-			this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
+			this.conversation.messages.push(this.errorMessage(error, { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
 		} finally {
 			this.finish();
 			await this.persist();
@@ -1473,7 +1515,7 @@ export class HarnessChatSession {
 			const evidence = this.conversation.messages.findLast(message => message.run?.planVersion === plan.version)?.run?.verification.gates ?? [];
 			blocking = await this.independentReview(plan, COLLABORATION.implementer, { available: true, files: pending.files, count: pending.files.length }, controller.signal, evidence);
 		} catch (error) {
-			this.conversation.messages.push(chatMessage('notice', this.errorNotice(error), { tone: 'error', provider: COLLABORATION.reviewer }));
+			this.conversation.messages.push(this.errorMessage(error, { tone: 'error', provider: COLLABORATION.reviewer }));
 		} finally {
 			this.finish();
 			await this.persist();
@@ -1544,7 +1586,12 @@ export class HarnessChatSession {
 		this.activity = undefined; this.cancelActive = undefined; this.conversation.pending = undefined; this.broker.endTask();
 	}
 
-	private errorNotice(error: unknown): string { return describeFailure(this.t, error); }
+	/** A failure as a chat notice; a code with a direct fix carries its button (L6). */
+	private errorMessage(error: unknown, extra: Partial<Pick<ChatMessage, 'tone' | 'provider'>>): ChatMessage {
+		const code = harnessErrorCode(error);
+		const action = recoveryAction(this.t, code);
+		return chatMessage('notice', describeFailure(this.t, error), { ...extra, ...(action ? { fix: { code, label: action.label } } : {}) });
+	}
 
 	private async persist(options: { replace?: boolean } = {}): Promise<void> {
 		// Old messages become memory; the latest plan and what follows it always stay.

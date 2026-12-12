@@ -194,10 +194,13 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 			} : {}),
 			...(delegate ? { delegateEntry: path.join(root, authority.entry!) } : {})
 		};
-		// Only Claude currently exposes a locally probeable, empty-tool CLI surface for isolated children.
-		if (provider === 'claude' && writerTools && approve && (!session || session.profileEnvironment)) {
+		// Only Claude currently exposes a locally probeable, empty-tool CLI surface for isolated children: a Codex parent
+		// only asks Claude, the other provider (L8). Every child goes through the card, the budget and the quota of its own provider.
+		if (writerTools && approve && (!session || session.profileEnvironment)) {
 			config.delegation = true;
+			const childProvider = (request: { other?: true }): NativeProvider => request.other ? (provider === 'claude' ? 'codex' : 'claude') : provider;
 			delegation = createDelegationBroker({
+				onlyOther: provider !== 'claude',
 				profiles: () => loadAgentProfiles(root),
 				enabled: () => ensureTrust() && executions.delegationParents.has(root) && !executions.delegationParents.get(root)!.stopping,
 				step: session?.step ?? onStep, redact: text => devSecrets.redact(redactSecrets(text)),
@@ -208,9 +211,9 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 					const permissions = await loadPermissions(root, undefined, undefined, { preset: permissionsPreset() });
 					if (permissions.decide({ kind: 'mcp', server: 'ats-runner', tool: 'delegate_readonly' }).decision === 'deny') { return false; }
 					return await approve({
-						kind: 'mcp', title: vscode.l10n.t('Delegar a un agente de solo lectura'), rule: '', noRemember: 'inexact',
-						detail: [vscode.l10n.t('Esta acci\u00f3n consume una llamada adicional al modelo con la misma cuenta del agente principal.'),
-						'role: ' + request.role, 'profile: ' + (request.profile ?? 'default') + '; model: ' + (request.model ?? parent.draft.model ?? 'provider default') + '; tools: none; maxTurns: ' + (request.maxTurns ?? 6), devSecrets.redact(redactSecrets(request.instruction)).slice(0, 1000)]
+						kind: 'mcp', title: request.other ? vscode.l10n.t('Consultar a {0} en solo lectura', childProvider(request)) : vscode.l10n.t('Delegar a un agente de solo lectura'), rule: '', noRemember: 'inexact',
+						detail: [request.other ? vscode.l10n.t('Esta acci\u00f3n consume una llamada a {0}, con su propia cuenta y su cupo.', childProvider(request)) : vscode.l10n.t('Esta acci\u00f3n consume una llamada adicional al modelo con la misma cuenta del agente principal.'),
+						'role: ' + request.role, 'profile: ' + (request.profile ?? 'default') + '; model: ' + (request.other ? 'provider default' : request.model ?? parent.draft.model ?? 'provider default') + '; tools: ' + (childProvider(request) === 'codex' ? 'read-only' : 'none') + '; maxTurns: ' + (request.maxTurns ?? 6), devSecrets.redact(redactSecrets(request.instruction)).slice(0, 1000)]
 					}) === 'once';
 				},
 				launch: async request => {
@@ -225,15 +228,17 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 						if (!await projectPermissionsDigest(root).then(digest => digest === config.projectPermissionsBaseline)) { throw Error('HARNESS_DELEGATION_POLICY_CHANGED'); }
 						const permissions = await loadPermissions(root, undefined, undefined, { preset: permissionsPreset() });
 						if (permissions.decide({ kind: 'mcp', server: 'ats-runner', tool: 'delegate_readonly' }).decision === 'deny') { throw Error('HARNESS_DELEGATION_DENIED'); }
-						await assertProviderBudget(metricsDirectory(root), provider, providerBudget(parent.folder), parent.fence);
+						const target = childProvider(request);
+						await assertProviderBudget(metricsDirectory(root), target, providerBudget(parent.folder), parent.fence);
 						const cap = providerCallsPer24h(parent.folder);
-						if (cap > 0) { await reserveProviderInvocation(metricsDirectory(root), provider, parent.fence, cap); }
+						if (cap > 0) { await reserveProviderInvocation(metricsDirectory(root), target, parent.fence, cap); }
 						await parent.fence.assertCurrent();
 						if (!authorized(parent.folder) || parent.stopping) { throw Error('HARNESS_UNTRUSTED_WORKSPACE'); }
 						if (request.profileDigest && (await loadAgentProfiles(root)).digest !== request.profileDigest) { throw Error('HARNESS_DELEGATION_PROFILE_CHANGED'); }
 						const child: AgentDraft = {
-							schemaVersion: 1, provider, role: request.role, projectRoot: root, instruction: request.instruction,
-							readOnly: true, maxTurns: request.maxTurns ?? 6, ...modelOption(request.model ?? parent.draft.model), ...effortOption(parent.draft.effort)
+							schemaVersion: 1, provider: target, role: request.role, projectRoot: root, instruction: request.instruction,
+							// The parent's model and effort belong to its provider; the other provider runs with its defaults.
+							readOnly: true, maxTurns: request.maxTurns ?? 6, ...(request.other ? {} : { ...modelOption(request.model ?? parent.draft.model), ...effortOption(parent.draft.effort) })
 						};
 						const pinned = { ...(session?.profileEnvironment ?? parent.environment) };
 						// No child tool server: there is no recursion, MCP, git or write tool grant to inherit.
@@ -243,8 +248,10 @@ export function createToolServerFactory(deps: ToolServerDeps) {
 						const tracked: AgentExecution = {
 							cancel: () => execution.cancel(), outcome: execution.outcome.then(async outcome => {
 								await parent.fence.assertCurrent();
-								await recordSpend(parent.folder, root, provider, parent.fence, outcome);
-								await recordAgentMetric(metricsDirectory(root), provider, child.role, outcome);
+								await recordSpend(parent.folder, root, target, parent.fence, outcome);
+								await recordAgentMetric(metricsDirectory(root), target, child.role, outcome);
+								// L8: the run's log says which provider answered, next to the parent's own commands.
+								await fs.appendFile(path.join(directory, 'logs', 'commands.jsonl'), JSON.stringify({ at: new Date().toISOString(), tool: 'delegate', provider: target, role: child.role, outcome: outcome.status }) + '\n').catch(() => undefined);
 								return outcome;
 							}).finally(() => { executions.childExecutions.delete(tracked); parent.children.delete(tracked); })
 						};

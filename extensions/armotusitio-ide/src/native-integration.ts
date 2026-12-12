@@ -42,7 +42,7 @@ import { NativeHarness } from './native-harness.ts';
 import type { ChatRunHooks, TurnTransport } from './native-chat-session.ts';
 import { agentContract, RUN_MINUTES } from './native-agent-contract.ts';
 import { codexSandbox } from './native-codex-sandbox.ts';
-import { ERROR_LOG_CHANNEL, harnessErrorCode, recoveryHint, setErrorLog } from './native-error-catalog.ts';
+import { ERROR_LOG_CHANNEL, harnessErrorCode, recoveryAction, recoveryHint, setErrorLog } from './native-error-catalog.ts';
 import { modelOption, effortOption, type NativeProvider, type NativeEffort, type AgentRole, type AgentDraft } from './native-providers.ts';
 import { inspectHarnessAuthority } from './native-authority.ts';
 import type { ProjectSkill } from './native-project-skills.ts';
@@ -454,7 +454,16 @@ export function registerNativeHarness(context: Host, vscode: VsCode, controller:
 			void cache.then(value => { controller.cacheDescription = value.describe(); controller.refresh(); }, () => { caches.delete(root); });
 		}
 		return cache;
-	};	/** Autonomous goals, deliveries, inline review, decisions and long processes live in their own module. */
+	};	/** A modal permission card for work that runs without a chat (goal agents, deliveries): once, always in this project, or no. */
+	const approvalCard = (projectRoot: string): ApprovalAsk => async request => {
+		const card = parseApprovalDraft(request, projectRoot);
+		if (!card) { return 'deny'; }
+		const once = vscode.l10n.t('Permitir esta vez'), always = vscode.l10n.t('Permitir siempre en este proyecto');
+		const choice = await vscode.window.showWarningMessage(card.title, { modal: true, detail: card.detail.join('\n') }, once, ...(card.rule ? [always] : []));
+		if (choice === always) { await addUserRule(card.rule, 'allow', undefined, projectRoot); return 'always'; }
+		return choice === once ? 'once' : 'deny';
+	};
+	/** Autonomous goals, deliveries, inline review, decisions and long processes live in their own module. */
 	const goalIntegration = registerGoalIntegration({
 		context, vscode, controller, metricsDirectory, ensureTrust: () => ensureTrust(), showError: error => showError(error), commandExtras,
 		providerCallsPer24h: folder => providerCallsPer24h(folder), resultCache, environmentTemplates, systemExec, doctorFor, servicePreflight, execSurfaceGuard: surfaceGuardOf,
@@ -463,23 +472,25 @@ export function registerNativeHarness(context: Host, vscode: VsCode, controller:
 			root: worktree, env: (await currentCommandEnvironment()).env, logDirectory: path.join(metricsDirectory(projectRoot), 'deliveries', 'logs'),
 			permissions: await loadPermissions(projectRoot, undefined, vscode.l10n.t, { preset: permissionsPreset() }),
 			protectedBranches: settings.protectedBranches(),
-			ask: async request => {
-				const card = parseApprovalDraft(request, projectRoot);
-				if (!card) { return 'deny'; }
-				const once = vscode.l10n.t('Permitir'), always = vscode.l10n.t('Permitir siempre en este proyecto');
-				const choice = await vscode.window.showWarningMessage(card.title, { modal: true, detail: card.detail.join('\n') }, once, ...(card.rule ? [always] : []));
-				if (choice === always) { await addUserRule(card.rule, 'allow', undefined, projectRoot); return 'always'; }
-				return choice === once ? 'once' : 'deny';
-			}
+			ask: approvalCard(projectRoot)
 		}, name, input),
+		approvalCard,
 		launchAgent: async (folder, workRoot, { provider, readOnly, instruction, resumeSession, maxTurns }, scope) => {
 			if (readOnly) { return runGuardedAgent(folder, draftOf(workRoot, provider, 'planner', instruction)); }
-			const server = await prepareToolServer(workRoot, maxTurns, provider, scope.inScope, scope.extraEnv);
+			// L4: the goal's agent asks through the goal (extras allowed for it, then a card); the floor never reaches it.
+			const server = await prepareToolServer(workRoot, maxTurns, provider, scope.inScope, scope.extraEnv, scope.approve);
 			const ecosystems = server.ecosystems.length ? '\n\nDetected subprojects and their usual commands:\n' + server.ecosystems.join('\n') : '';
 			try { return await runGuardedAgent(folder, draftOf(workRoot, provider, 'implementer', resumeSession ? instruction : instruction + ecosystems, { maxTurns, ...(resumeSession ? { resumeSession } : {}) }), { toolServer: server.launch }); }
 			finally { await server.dispose(); }
 		}
-	}); const showError = (e: unknown): void => { const code = harnessErrorCode(e); void vscode.window.showErrorMessage(vscode.l10n.t('Harness nativo: {0}. {1}', code, recoveryHint(vscode.l10n.t, code))); };
+	}); const showError = (e: unknown): void => {
+		const code = harnessErrorCode(e);
+		// L6: a failure with a direct fix offers it as a button.
+		const action = recoveryAction(vscode.l10n.t, code);
+		void Promise.resolve(vscode.window.showErrorMessage(vscode.l10n.t('Harness nativo: {0}. {1}', code, recoveryHint(vscode.l10n.t, code)), ...(action ? [action.label] : []))).then((choice: string | undefined) => {
+			if (action && choice === action.label) { void vscode.commands.executeCommand(action.command); }
+		});
+	};
 	const toolCheckpointStorage = (root: string): string => path.join(metricsDirectory(root), 'chat-tool-checkpoints');
 	/** The chat's runtime per folder, built once every dependency exists (audit P06). */
 	controller.nativeChatRuntime = createChatRuntimeFactory({ vscode, context, controller, settings, executions, devSecrets, nativeChat, goalIntegration, transportWarned, prepareToolServer, runGuardedAgent, assertIdle, authorized, commandExtras, coordinatedWriters, detectProjectCommandsEnabled, doctorFor, draftOf, engineFor, implementerMaxTurns, metricsDirectory, nativeTurn, policyConfigOf, projectReferences, promptBudgetBytes, providerAvailability, requiredWriterIsolation, servicePreflight, surfaceGuardOf, toolCheckpointStorage });

@@ -332,6 +332,16 @@
 					"default": "on",
 					"description": "Clases de Claude y Codex para Lola: 'on' (tope de 20 llamadas por dia), 'off', o el numero de llamadas por dia. Solo corren con el IDE quieto; tu trabajo siempre va primero."
 				},
+				"atsHarness.localModelUrl": {
+					"type": "string",
+					"default": "",
+					"description": "Modelo propio de Lola, en sombra: direccion de un servidor local compatible con Ollama (por ejemplo http://127.0.0.1:11434). Solo se aceptan direcciones de tu computadora; vacio lo apaga. Nunca decide: solo se mide."
+				},
+				"atsHarness.localModelName": {
+					"type": "string",
+					"default": "",
+					"description": "Nombre del modelo local de Lola en ese servidor (por ejemplo qwen2.5:3b)."
+				},
 				"atsHarness.storageCleanup": {
 					"type": "string",
 					"enum": [
@@ -427,11 +437,12 @@
 					"type": "string",
 					"enum": [
 						"claude",
-						"codex"
+						"codex",
+						"auto"
 					],
 					"default": "claude",
 					"scope": "application",
-					"description": "Proveedor principal de los objetivos autonomos. El revisor usa el otro proveedor cuando esta disponible."
+					"description": "Proveedor principal de los objetivos autonomos. El revisor usa el otro proveedor cuando esta disponible. Con auto, Lola elige el que fallo menos en el historial del proyecto y lo muestra en la carta."
 				},
 				"atsHarness.agentCommands.allow": {
 					"type": "array",

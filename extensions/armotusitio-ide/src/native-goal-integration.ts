@@ -37,12 +37,12 @@ import { notifyWebhook, publishProcesses, readProcesses, type ProcessView } from
 import { integrationOrder, linkedPullRequestsSection, repoPartInstruction, type RepoDelivery } from './native-multi-repo.ts';
 import { cardKeyOf, cardObjective, commentMilestone, readCard, type CardClient, type CardContext } from './native-card-goal.ts';
 import { reviewObjective, reviewTasks, threadStates, type ReviewComment } from './native-review-comments.ts';
-import { acceptDelivery, commitMessage, commitStep, createDelivery, deliveryFiles, deliveryPackage, discardDelivery, publishDelivery, pullRequestDescription, type Delivery, type DeliveryGitTool, type PublishedDelivery } from './native-delivery.ts';
+import { acceptDelivery, commitMessage, commitStep, createDelivery, deliveryFiles, deliveryPackage, discardDelivery, publishDelivery, pullRequestDescription, saveRestorePoint, type Delivery, type DeliveryGitTool, type PublishedDelivery, type RestorePoint } from './native-delivery.ts';
 import { worktreeStorage } from './native-agent-worktree.ts';
-import { MAX_PR_BODY_LENGTH } from './native-approval.ts';
+import { MAX_PR_BODY_LENGTH, type ApprovalAsk } from './native-approval.ts';
 import { harnessErrorCode } from './native-chat.ts';
 import { gitOutput } from './native-git.ts';
-import { addUserRule } from './native-permissions.ts';
+import { addUserRule, loadPermissions } from './native-permissions.ts';
 import { sweepHarness, sweepHarnessBranches, sweepSummary } from './native-storage-sweep.ts';
 import { checksEvidence, plannedChecks, readChecksConfig, runExtensionChecks } from './native-extension-checks.ts';
 import { windowExtensionServers } from './native-extension-mcp.ts';
@@ -50,6 +50,7 @@ import { inspectHarnessAuthority } from './native-authority.ts';
 import { loadProjectConfig } from './native-project.ts';
 import { readProjectCapabilities } from './native-engine-contract.ts';
 import { readProviderInvocationQuota } from './native-provider-quota.ts';
+import { preferredProvider, readAgentStatistics } from './native-agent-metrics.ts';
 
 type Host = any; // vscode host is injected by the existing extension (avoid duplicating the UI layer).
 
@@ -71,7 +72,9 @@ export interface GoalIntegrationDeps {
 	doctorFor(root: string): Promise<DoctorCheck[]>;
 	servicePreflight(root: string): Promise<boolean>;
 	/** The integration's guarded launch; `extraEnv` reaches the implementer's commands (offline modes, environment). */
-	launchAgent(folder: Host, workRoot: string, request: GoalAgentRequest, scope: { inScope(file: string): boolean; extraEnv: Record<string, string> }): Promise<AgentOutcome>;
+	launchAgent(folder: Host, workRoot: string, request: GoalAgentRequest, scope: { inScope(file: string): boolean; extraEnv: Record<string, string>; approve?: ApprovalAsk }): Promise<AgentOutcome>;
+	/** The modal permission card of a project (once, always, no), for work that has no chat to ask in. */
+	approvalCard(projectRoot: string): ApprovalAsk;
 	/** The structured git tools in a delivery worktree, under the permissions of the project it belongs to. */
 	deliveryGitTool(projectRoot: string, worktree: string): DeliveryGitTool;
 	/** The executable-surface guard of a work root (audit P02), shared with the chat and the runner. */
@@ -84,6 +87,8 @@ interface LiveGoal {
 	control?: 'pause' | 'stop';
 	answer?: (answers: string[] | undefined) => void;
 	questions?: string[];
+	/** Title of the permission card the goal is waiting on (L4). */
+	permission?: string;
 	root?: string;
 	saved?: Set<string>;
 	files?: Set<string>;
@@ -97,7 +102,7 @@ export interface LiveGoalListing {
 	id: string;
 	project: string;
 	objective: string;
-	status: 'running' | 'pausing' | 'stopping' | 'waiting-answers';
+	status: 'running' | 'pausing' | 'stopping' | 'waiting-answers' | 'waiting-permission';
 	startedAt: string;
 	questions: string[];
 }
@@ -138,9 +143,11 @@ export function goalStopReason(t: (message: string, ...args: string[]) => string
 }
 
 /** How a goal ended, for the chat that started it: status, branch, push and pull request, in plain words. */
-export function goalSummary(t: (message: string, ...args: string[]) => string, report: Pick<GoalReport, 'status' | 'reason'>, delivery: Pick<Delivery, 'branch'> | undefined, published: PublishedDelivery | undefined): string {
+export function goalSummary(t: (message: string, ...args: string[]) => string, report: Pick<GoalReport, 'status' | 'reason'>, delivery: Pick<Delivery, 'branch'> | undefined, published: PublishedDelivery | undefined, restore?: RestorePoint): string {
 	const lines = [report.status === 'completed' ? t('El objetivo termin\u00f3 y cumpli\u00f3 la Definici\u00f3n de Terminado.') : t('El objetivo se detuvo sin terminar: {0}.', goalStopReason(t, report.reason ?? report.status))];
 	if (delivery) { lines.push(t('Rama: {0}.', delivery.branch)); }
+	// R8: work on the user's own branch names how to go back to where it started.
+	if (restore) { lines.push(t('Trabaj\u00e9 en tu rama {0}. Para volver a como estaba antes: git reset --hard {1}{2}', restore.branch ?? 'HEAD', restore.head.slice(0, 12), restore.work ? t(' y despu\u00e9s git stash apply {0}', restore.work.slice(0, 12)) : '')); }
 	if (published?.pullRequest) { lines.push(t('Sub\u00ed la rama y abr\u00ed el pull request: {0}', published.pullRequest)); }
 	else if (published?.pushed) { lines.push(published.error === 'no-base-branch' ? t('Sub\u00ed la rama; no abr\u00ed el PR porque el proyecto no estaba en una rama al empezar.') : t('Sub\u00ed la rama, pero el PR no se pudo abrir: {0}', published.error ?? '')); }
 	else if (published) { lines.push(t('No se subi\u00f3 la rama: {0}', published.error ?? '')); }
@@ -296,10 +303,11 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		return proposeDefinitionOfDone({ subprojects, hasMigrations: migrations.some(Boolean), hasApiContract: await pathExists(path.join(workRoot, 'openapi.yaml')), hasUi: subprojects.some(project => project.ecosystem === 'node') });
 	};
 	/** After a goal: the delivery package, the card milestone, and the user's choice (open, review inline, accept, discard). */
-	const deliverGoal = async (input: { folder: Host; charter: GoalCharter; options: GoalRunOptions; report: GoalReport; state: GoalState; delivery?: Delivery; packageFile: string }): Promise<void> => {
-		const { folder, charter, options, state, delivery, packageFile } = input;
+	const deliverGoal = async (input: { folder: Host; charter: GoalCharter; options: GoalRunOptions; report: GoalReport; state: GoalState; delivery?: Delivery; packageFile: string; restore?: RestorePoint; treeFiles: readonly string[] }): Promise<void> => {
+		const { folder, charter, options, state, delivery, packageFile, restore } = input;
 		let { report } = input;
-		const files = delivery ? await bestEffort(deliveryFiles(delivery), 'list delivery files') ?? [] : [];
+		// Without a branch, the files are the ones the goal's accepted steps changed in the user's tree (L3).
+		const files = delivery ? await bestEffort(deliveryFiles(delivery), 'list delivery files') ?? [] : [...input.treeFiles];
 		const content = { state, spec: report.spec, done: report.done, files, ...(options.card ? { card: options.card.key } : {}) };
 		// L9: the extensions run as Lola's own checks; a required one that did not pass keeps the goal from being done.
 		const checkRoot = await fs.realpath(folder.uri.fsPath);
@@ -324,7 +332,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		const changed = files.length > 0 || (!!lastCommit && !!delivery && lastCommit.trim() !== delivery.base);
 		if (report.status !== 'completed' && delivery && !changed) { await bestEffort(discardDelivery(delivery), 'discard empty delivery'); deliveries.delete(delivery.worktree); }
 		else if (report.status !== 'completed' && delivery) { stopped.set(state.goalId, { folder, charter, delivery, state }); }
-		options.onEnd?.(goalSummary(t, report, delivery, published), { goalId: state.goalId, status: report.status, ...(report.reason ? { reason: report.reason } : {}), ...(delivery && changed ? { branch: delivery.branch } : {}), ...(lastCommit ? { lastCommit: lastCommit.trim() } : {}), stepsDone: state.steps.filter(step => step.status === 'done').length, changed });
+		options.onEnd?.(goalSummary(t, report, delivery, published, restore), { goalId: state.goalId, status: report.status, ...(report.reason ? { reason: report.reason } : {}), ...(delivery && changed ? { branch: delivery.branch } : {}), ...(lastCommit ? { lastCommit: lastCommit.trim() } : {}), stepsDone: state.steps.filter(step => step.status === 'done').length, changed });
 		void notifyWebhookSetting(message, report.status);
 		// A part of a multi-repo goal reports to its coordinator instead of asking.
 		if (options.linked) { return; }
@@ -351,6 +359,17 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 	/** Run one approved charter to the end in the background; the feed and notifications report it. */
 	/** Goals that stopped with work on their branch, kept so the chat can continue them on the same branch (L2). */
 	const stopped = new Map<string, { folder: Host; charter: GoalCharter; delivery: Delivery; state: GoalState }>();
+	/**
+	 * L4: what a goal's agent asks mid-goal. A command the user allowed for this goal passes; anything else waits on one card,
+	 * with the goal listed as waiting for permission, and continues from that same step once answered. The floor never asks.
+	 */
+	const goalApprover = (live: LiveGoal, root: string, extras: readonly string[]): ApprovalAsk => async request => {
+		const line = request.kind === 'run' && request.command ? [request.command, ...(request.args ?? [])].join(' ') : undefined;
+		if (line && extras.some(extra => line === extra || line.startsWith(extra + ' '))) { return 'once'; }
+		live.permission = request.title;
+		void notifyWebhookSetting(t('El objetivo espera tu permiso'), 'permission');
+		try { return await deps.approvalCard(root)(request); } finally { live.permission = undefined; }
+	};
 	const runGoal = async (folder: Host, charter: GoalCharter, options: GoalRunOptions = {}): Promise<GoalResult | undefined> => {
 		const root = await fs.realpath(folder.uri.fsPath);
 		const goalId = Date.now().toString(36) + '-' + randomBytes(3).toString('hex');
@@ -365,6 +384,8 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 			charter = { ...charter, objective: charter.objective + decisionsPrompt(await bestEffort(decisions.relevant(), 'read decisions') ?? []) };
 			const workRoot = delivery?.worktree ?? root;
 			live.root = workRoot; live.saved = new Set(); live.files = new Set();
+			// R8 / L3: work on the user's own branch keeps a restore point first; without one the goal does not touch the tree.
+			const restore = !delivery && await pathExists(path.join(root, '.git')) ? await saveRestorePoint(root, goalId) : undefined;
 			const authority = await inspectHarnessAuthority(workRoot);
 			const delegate = authority.engine === 'project' && (await bestEffort(readProjectCapabilities(workRoot), 'read project capabilities') ?? []).includes('command-runner');
 			const subprojects = await detectEcosystems(workRoot);
@@ -393,7 +414,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 					};
 					notify(t('El objetivo necesita tu respuesta'), 'answer', questions[0].slice(0, 120), () => askGoal(goalId));
 				}),
-				launch: request => deps.launchAgent(folder, workRoot, request, { inScope: file => inCharterScope(charter, file), extraEnv }),
+				launch: request => deps.launchAgent(folder, workRoot, request, { inScope: file => inCharterScope(charter, file), extraEnv, approve: goalApprover(live, root, options.extras ?? []) }),
 				// A branch delivery gets one commit per accepted step, made by the orchestrator (D7).
 				afterStep: async state => {
 					const step = state.steps.at(-1)!;
@@ -407,7 +428,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 			const report = await new GoalOrchestrator(new FileGoalJournal(storage, goalId), ports, goalId).run(charter, delivery?.base);
 			await bestEffort(new GoalUsageHistory(metricsDirectory(root)).record({ size: charter.size, tasks: Math.max(1, report.steps), calls: report.runs, at: new Date().toISOString() }), 'record usage');
 			const state = await new FileGoalJournal(storage, goalId).load(goalId);
-			await deliverGoal({ folder, charter, options, report, state, delivery, packageFile: path.join(storage, goalId + '-entrega.md') });
+			await deliverGoal({ folder, charter, options, report, state, delivery, packageFile: path.join(storage, goalId + '-entrega.md'), treeFiles: [...live.files], ...(restore ? { restore } : {}) });
 			return { status: report.status, delivery };
 		} catch (error) {
 			if (options.onEnd) { options.onEnd(t('El objetivo fall\u00f3 ({0}).', harnessErrorCode(error))); } else { showError(error); }
@@ -534,7 +555,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 			{
 				'branch-and-pr': t('Entrega: rama con commits del orquestador; al terminar la sube y abre el pull request, con tus permisos de git.'),
 				'local-branch': t('Entrega: rama local con commits del orquestador; push y PR quedan para vos.'),
-				'working-tree': t('Entrega: cambios en tu \u00e1rbol de trabajo.')
+				'working-tree': t('Entrega: cambios en tu rama actual, con un punto de restauraci\u00f3n guardado antes de empezar.')
 			}[charter.delivery],
 			...(charter.environment ? [t('Entorno ef\u00edmero: {0}, creado y destruido por el IDE.', charter.environment)] : []),
 			t('Estimaci\u00f3n: {0}\u2013{1} llamadas al proveedor ({2}).', String(estimate.low), String(estimate.high), estimate.basis === 'history' ? t('seg\u00fan tu historial') : t('valor inicial')),
@@ -592,7 +613,10 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		let deliveryChoice: string | undefined = tree;
 		if (git) { deliveryChoice = quick ? inferredChoice : await vscode.window.showQuickPick([branch, published, tree], { title: t('\u00bfC\u00f3mo quer\u00e9s recibir el trabajo?') }); }
 		if (!deliveryChoice) { return { started: false, reason: 'declined' }; }
-		const provider: NativeProvider = vscode.workspace.getConfiguration('atsHarness').get<string>('goalProvider', 'claude') === 'codex' ? 'codex' : 'claude';
+		const setting = vscode.workspace.getConfiguration('atsHarness').get<string>('goalProvider', 'claude');
+		// L7: `auto` picks the implementer that failed less in this project's history; the choice is shown in the charter.
+		const picked = setting === 'auto' ? preferredProvider((await bestEffort(readAgentStatistics(metricsDirectory(root)), 'read agent history'))?.entries ?? [], 'implementer', 'claude') : undefined;
+		const provider: NativeProvider = picked?.provider ?? (setting === 'codex' ? 'codex' : 'claude');
 		const templates = await bestEffort(deps.environmentTemplates(root), 'read environment templates') ?? [];
 		const none = t('Sin entorno ef\u00edmero');
 		const environmentChoice = !quick && templates.length ? await vscode.window.showQuickPick([none, ...templates.map(item => item.name)], { title: t('\u00bfEl objetivo necesita un entorno ef\u00edmero?') }) : none;
@@ -606,11 +630,14 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		const problems = (await bestEffort(deps.doctorFor(root), 'machine doctor') ?? []).filter(check => check.status === 'problem' || (charter.environment && check.id === 'docker' && check.status !== 'ok'));
 		const repositories = [folder.name, ...extra.map((item: Host) => item.label)];
 		const approve = t('Aprobar carta');
-		const detail = charterDetail({ objective, charter, inferred, estimate, quota, reserve, card, repositories, problems });
+		const detail = charterDetail({ objective, charter, inferred, estimate, quota, reserve, card, repositories, problems }) + (picked ? '\n' + (picked.basis === 'history' ? t('Proveedor: {0}, elegido porque fall\u00f3 menos en este proyecto.', provider) : t('Proveedor: {0} (todav\u00eda no hay historial suficiente para elegir).', provider)) : '');
 		// From the chat the instruction is the approval: the charter is shown there, and the goal can be paused or stopped.
 		if (!quick && await vscode.window.showWarningMessage(t('\u00bfAprob\u00e1s esta carta?'), { modal: true, detail }, approve) !== approve) { return { started: false, reason: 'declined' }; }
 		// L4: one card before starting with the commands the proposal needs and the rules do not cover yet.
-		const asked = (form?.needs ?? []).filter(need => need.startsWith('run:')).map(need => need.slice(4).trim()).filter(line => line && !deps.commandExtras().includes(line));
+		// L7: what the user already allowed in this project (a remembered rule or an extra) is never asked again.
+		const permissions = await loadPermissions(root);
+		const remembered = (line: string): boolean => { const [command, ...args] = line.split(/\s+/); return deps.commandExtras().includes(line) || permissions.decide({ kind: 'run', command, args, cwd: '.' }).decision === 'allow'; };
+		const asked = (form?.needs ?? []).filter(need => need.startsWith('run:')).map(need => need.slice(4).trim()).filter(line => line && !remembered(line));
 		let allowed: string[] = [];
 		if (asked.length) {
 			const once = t('Permitir esta vez'), always = t('Permitir siempre en este proyecto');
@@ -659,7 +686,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		running: () => goals.size,
 		list: () => [...goals.entries()].map(([id, goal]) => ({
 			id, project: String(goal.folder.name ?? ''), objective: goal.objective, startedAt: goal.startedAt, questions: goal.questions ?? [],
-			status: goal.control === 'stop' ? 'stopping' : goal.control === 'pause' ? 'pausing' : goal.questions?.length ? 'waiting-answers' : 'running'
+			status: goal.control === 'stop' ? 'stopping' : goal.control === 'pause' ? 'pausing' : goal.questions?.length ? 'waiting-answers' : goal.permission ? 'waiting-permission' : 'running'
 		})),
 		control: (id, action) => {
 			const goal = goals.get(id);

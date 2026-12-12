@@ -80,6 +80,8 @@ export interface ChatMessage {
 	routine?: true;
 	plan?: ChatPlan;
 	run?: ChatRunSummary;
+	/** A failure notice with a direct fix: the button label and the HARNESS_* code the host maps to its command (L6). */
+	fix?: { code: string; label: string };
 }
 /** Operation in flight, persisted so a restarted IDE can tell the user what was interrupted. */
 export interface PendingOperation {

@@ -18,6 +18,8 @@ export interface PermissionSet {
 	readonly warnings: string[];
 	decide(request: PermissionRequest): PermissionVerdict;
 	describe(): string[];
+	/** The rule texts of both layers by decision, for the context package (R6). */
+	rules(): Record<PermissionDecision, string[]>;
 }
 export type Translator = (text: string, ...args: string[]) => string;
 
@@ -249,6 +251,7 @@ function createPermissionSet(root: string, preset: PermissionPreset, project: La
 		}
 		return undefined;
 	};
+	const texts = (decision: PermissionDecision): string[] => [...project[decision], ...user[decision]].map(rule => rule.text);
 	return {
 		preset,
 		warnings,
@@ -264,9 +267,9 @@ function createPermissionSet(root: string, preset: PermissionPreset, project: La
 			return { decision: presetDecision(preset, request), source: 'preset' };
 		},
 		describe() {
-			const count = (decision: PermissionDecision) => project[decision].length + user[decision].length;
-			return ['preset ' + preset, ...DECISIONS.filter(count).map(decision => decision + ': ' + [...project[decision], ...user[decision]].map(rule => rule.text).join(', '))];
-		}
+			return ['preset ' + preset, ...DECISIONS.filter(decision => texts(decision).length).map(decision => decision + ': ' + texts(decision).join(', '))];
+		},
+		rules: () => ({ deny: texts('deny'), ask: texts('ask'), allow: texts('allow') })
 	};
 }
 

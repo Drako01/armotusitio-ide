@@ -142,9 +142,9 @@ async function ensurePermissionsFile(file: string): Promise<void> {
 
 const AUDITED_RUNS = 10;
 
-/** Latest tool actions of this project's recent runs, newest first, one line each; secrets are redacted. */
-export async function auditLines(runsDirectory: string, limit = 30): Promise<string[]> {
-	const runs = (await fs.readdir(runsDirectory).catch(() => [] as string[])).sort().reverse().slice(0, AUDITED_RUNS);
+/** The command-log rows of the latest runs of a project, as the runner wrote them. */
+async function auditEntries(runsDirectory: string, runCount: number): Promise<Array<Record<string, unknown>>> {
+	const runs = (await fs.readdir(runsDirectory).catch(() => [] as string[])).sort().reverse().slice(0, runCount);
 	const entries: Array<Record<string, unknown>> = [];
 	for (const run of runs) {
 		const raw = await fs.readFile(path.join(runsDirectory, run, 'logs', 'commands.jsonl'), 'utf8').catch(() => '');
@@ -153,6 +153,24 @@ export async function auditLines(runsDirectory: string, limit = 30): Promise<str
 			try { const value = JSON.parse(line) as Record<string, unknown>; if (value && typeof value.at === 'string') { entries.push(value); } } catch { continue; }
 		}
 	}
+	return entries;
+}
+
+/** L7: the commands denied most often in the latest runs (executable and subcommand), most frequent first. */
+export async function topDenials(runsDirectory: string, runCount = 50): Promise<Array<[string, number]>> {
+	const counts = new Map<string, number>();
+	for (const entry of await auditEntries(runsDirectory, runCount)) {
+		if (!entry.denied || typeof entry.command !== 'string') { continue; }
+		const first = Array.isArray(entry.args) && typeof entry.args[0] === 'string' ? ' ' + entry.args[0] : '';
+		const key = redactSecrets(entry.command + first).slice(0, 80);
+		counts.set(key, (counts.get(key) ?? 0) + 1);
+	}
+	return [...counts.entries()].sort((left, right) => right[1] - left[1]).slice(0, 5);
+}
+
+/** Latest tool actions of this project's recent runs, newest first, one line each; secrets are redacted. */
+export async function auditLines(runsDirectory: string, limit = 30): Promise<string[]> {
+	const entries = await auditEntries(runsDirectory, AUDITED_RUNS);
 	return entries.sort((left, right) => String(right.at).localeCompare(String(left.at))).slice(0, limit).map(entry => {
 		const what = typeof entry.command === 'string' ? [entry.command, ...(Array.isArray(entry.args) ? entry.args : [])].join(' ') : String(entry.tool);
 		const result = entry.denied ? 'denegado: ' + entry.denied : entry.error ? 'error: ' + entry.error : entry.exitCode !== undefined ? 'exit ' + entry.exitCode : String(entry.outcome ?? '');
@@ -197,7 +215,7 @@ export interface SessionCommandDeps {
 }
 
 const GOAL_STATUS: Record<LiveGoalListing['status'], (t: CommandTranslator) => string> = {
-	running: t => t('en ejecuci\u00f3n'), pausing: t => t('pausa pedida'), stopping: t => t('detenci\u00f3n pedida'), 'waiting-answers': t => t('espera tus respuestas')
+	running: t => t('en ejecuci\u00f3n'), pausing: t => t('pausa pedida'), stopping: t => t('detenci\u00f3n pedida'), 'waiting-answers': t => t('espera tus respuestas'), 'waiting-permission': t => t('espera tu permiso')
 };
 
 /** `/checkpoints` lists what can be restored; `/checkpoints restaurar ID` restores one after the shared confirmation. */
@@ -271,7 +289,10 @@ async function runLeaseCommand(deps: SessionCommandDeps, words: string[]): Promi
 /** Runs a command that needs the conversation; `undefined` when `action` is not one of them. */
 export async function runSessionCommand(deps: SessionCommandDeps, action: string, words: string[], root: string, session: HarnessChatSession): Promise<string | undefined> {
 	if (action === 'memoria') { return runProjectMemoryCommand(words, root, session, deps.t); }
-	if (action === 'lola') { return runLolaCommand(words, session.lola, () => session.lolaLesson(), deps.t); }
+	if (action === 'lola') {
+		const runs = deps.runsDirectory?.(root);
+		return runLolaCommand(words, session.lola, () => session.lolaLesson(), deps.t, runs ? await topDenials(runs) : []);
+	}
 	if (action === 'integraciones') { return deps.integrations?.command(root, words, deps.t) ?? deps.t('Las integraciones no est\u00e1n disponibles en esta ventana.'); }
 	const { t } = deps;
 	const home = deps.home ?? os.homedir();

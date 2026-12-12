@@ -10,7 +10,8 @@ import { createCommandPolicy } from './native-command-policy.ts';
 import { cardSurfaces, surfaceDetail } from './native-exec-surfaces.ts';
 import { requestApproval } from './native-approval.ts';
 import { parseTransportSetting } from './native-agent-transport.ts';
-import { addUserRule } from './native-permissions.ts';
+import { addUserRule, loadPermissions } from './native-permissions.ts';
+import { windowExtensionServers } from './native-extension-mcp.ts';
 import { impactedGates, nativePlanRevision, prioritizeGates, type Plan } from './native-harness.ts';
 import type { ChatImplementOutcome, ChatRuntime, LolaPorts } from './native-chat-session.ts';
 import { harnessErrorCode, promptBudget, type GateSummary } from './native-chat.ts';
@@ -39,6 +40,7 @@ import type { DecisionForm } from './native-decision-form.ts';
 import type { GoalEndListener } from './native-goal-integration.ts';
 import { RouteDecisionLog, TaskLedger } from './native-task-ledger.ts';
 import { LolaNotebook, RouteClassifier } from './native-lola-notebook.ts';
+import { askLocalModel, localModelEndpoint } from './native-local-model.ts';
 
 /** Longest part of a change's patch an independent reviewer receives. */
 const REVIEW_PATCH_CHARS = 60_000;
@@ -90,9 +92,13 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 			learned: async event => {
 				if (!settings.learning()) { return; }
 				const shadow = RouteClassifier.train((await notebook.read()).examples).predict(event.request).route;
-				await notebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}) });
+				// A4: Lola's own local model guesses in shadow too, only when the user serves one on this machine.
+				const configured = settings.localModel();
+				const endpoint = localModelEndpoint(configured.url, configured.model);
+				const local = endpoint ? (await askLocalModel(endpoint, event.request))?.route : undefined;
+				await notebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}), ...(local ? { local } : {}) });
 			},
-			settled: async (conversationId, outcome) => { if (settings.learning()) { await notebook.settle(conversationId, outcome); } },
+			settled: async (conversationId, outcome, routes) => { if (settings.learning()) { await notebook.settle(conversationId, outcome, routes); } },
 			lesson: async ask => {
 				const request = settings.learning() ? await notebook.lessonRequest() : undefined;
 				if (!request || !await notebook.takeTeachingCall(settings.teachingCallsPerDay())) { return undefined; }
@@ -107,6 +113,12 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 					fs.stat(path.join(root, '.git', 'MERGE_HEAD')).then(() => true, () => false)
 				]);
 				return { ...(branch.trim() ? { branch: branch.trim() } : {}), merging, dirty: !!status.trim() };
+			},
+			facts: async () => {
+				const root = await rootOf();
+				const [permissions, extensions] = await Promise.all([loadPermissions(root), windowExtensionServers(vscode, root).catch(() => undefined)]);
+				const goals = goalIntegration.list().filter(goal => goal.project === String(folder.name ?? '')).map(goal => goal.objective.slice(0, 160) + ' [' + goal.status + ']');
+				return { rules: permissions.rules(), extensions: Object.keys(extensions?.tools ?? {}), goals };
 			}
 		};
 		return {

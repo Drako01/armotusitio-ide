@@ -172,6 +172,8 @@ export interface ContextFacts {
 	rules?: { allow: readonly string[]; deny: readonly string[]; ask: readonly string[] };
 	extensions?: readonly string[];
 	git?: { branch?: string; merging?: boolean; dirty?: boolean };
+	/** Goals running now in this project, one line each with their state (L6). */
+	goals?: readonly string[];
 	examples?: readonly string[];
 	preferences?: readonly string[];
 }
@@ -191,6 +193,7 @@ export function contextPackage(facts: ContextFacts): string {
 	if (facts.charter) { lines.push('Current charter: ' + facts.charter.slice(0, 600)); }
 	if (facts.rules) { lines.push('User rules. allow: ' + (facts.rules.allow.join(', ') || '-') + '; ask: ' + (facts.rules.ask.join(', ') || '-') + '; deny: ' + (facts.rules.deny.join(', ') || '-')); }
 	if (facts.extensions?.length) { lines.push('Extensions available: ' + facts.extensions.join(', ')); }
+	if (facts.goals?.length) { lines.push('Goals running now:', ...facts.goals.map(item => '- ' + item)); }
 	if (facts.git) { lines.push('Git: branch ' + (facts.git.branch ?? 'unknown') + (facts.git.merging ? ', merge in progress' : '') + (facts.git.dirty ? ', uncommitted changes' : '')); }
 	if (facts.preferences?.length) { lines.push('Approved user preferences:', ...facts.preferences.map(item => '- ' + item)); }
 	if (facts.examples?.length) { lines.push('Similar confirmed past decisions:', ...facts.examples.map(item => '- ' + item)); }

@@ -133,3 +133,19 @@ export async function readAgentStatistics(directory: string): Promise<AgentStati
 		entries
 	};
 }
+
+/** Fewest runs per provider before its history counts. */
+const MIN_HISTORY = 5;
+/**
+ * L7: the provider for a role by its local history: the one that failed less in that role (failed or timed out, over
+ * its runs), once both have enough runs; otherwise the fallback. A tie keeps the fallback. Data only, no model.
+ */
+export function preferredProvider(entries: readonly AgentMetric[], role: AgentRole, fallback: NativeProvider): { provider: NativeProvider; basis: 'history' | 'default' } {
+	const failureRate = (provider: NativeProvider): number | undefined => {
+		const rows = entries.filter(entry => entry.provider === provider && entry.role === role && entry.status !== 'cancelled');
+		return rows.length >= MIN_HISTORY ? rows.filter(entry => entry.status !== 'passed').length / rows.length : undefined;
+	};
+	const [claude, codex] = [failureRate('claude'), failureRate('codex')];
+	if (claude === undefined || codex === undefined || claude === codex) { return { provider: fallback, basis: 'default' }; }
+	return { provider: claude < codex ? 'claude' : 'codex', basis: 'history' };
+}

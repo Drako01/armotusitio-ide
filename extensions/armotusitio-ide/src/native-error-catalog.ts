@@ -284,3 +284,20 @@ export function recoveryHint(t: Translate, code: string): string {
 export function hasRecoveryHint(code: string): boolean {
 	return code !== 'HARNESS_OPERATION_FAILED' && (Object.hasOwn(EXACT, code) || FAMILIES.some(([pattern]) => pattern.test(code)));
 }
+
+/** A button that fixes a failure: its label and the command it runs (L6). Only codes with a fix that needs no reading. */
+export interface RecoveryAction { label: string; command: string }
+const ACTIONS: ReadonlyArray<[RegExp, (t: Translate) => RecoveryAction]> = [
+	[/^HARNESS_(UNTRUSTED_WORKSPACE|UNTRUSTED_OR_CANCELLED|UPLOAD_UNTRUSTED)$/, t => ({ label: t('Confiar en este proyecto'), command: 'workbench.trust.manage' })],
+	[/^HARNESS_(NODE_EXECUTABLE_UNAVAILABLE)$/, t => ({ label: t('Elegir Node.js'), command: 'atsHarness.selectNodeRuntime' })],
+	[/^HARNESS_(EXECUTABLE_UNAVAILABLE|SYSTEM_NOT_FOUND|SYSTEM_NETWORK|COMMAND_SANDBOX_UNAVAILABLE)$/, t => ({ label: t('Revisar mi entorno'), command: 'atsHarness.machineDoctor' })],
+	[/^HARNESS_SYSTEM_DISK_FULL$/, t => ({ label: t('Liberar espacio con Lola'), command: 'atsHarness.cleanup' })],
+	[/^HARNESS_(PROVIDER_CAPACITY_REACHED|REVIEWER_QUOTA|REVIEWER_UNAVAILABLE|NO_PROVIDER_AVAILABLE|PROVIDER_UNSUPPORTED)$/, t => ({ label: t('Elegir el proveedor'), command: 'atsHarness.selectProvider' })],
+	[/^HARNESS_(MCP_TOOL_DENIED|MCP_WRITE_DENIED|DELEGATION_DENIED|MCP_SERVER_REQUEST_DENIED)$/, t => ({ label: t('Ver mis permisos'), command: 'atsHarness.managePermissions' })],
+	[/^HARNESS_DECISIONS_(INVALID|MISSING)$/, t => ({ label: t('Ver las decisiones'), command: 'atsHarness.decisions' })]
+];
+
+/** The fix button of a code, when there is one. */
+export function recoveryAction(t: Translate, code: string): RecoveryAction | undefined {
+	return ACTIONS.find(([pattern]) => pattern.test(code))?.[1](t);
+}
