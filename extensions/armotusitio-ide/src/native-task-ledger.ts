@@ -123,7 +123,7 @@ export class TaskLedger {
 /** Outcome of the second opinion (R4). */
 export type SecondOpinion = 'agree' | 'disagree' | 'skipped' | 'unavailable';
 /** Which rung of the failure ladder produced the decision (R3). */
-export type DecisionRung = 'first' | 'corrected' | 'other-provider' | 'buttons' | 'words' | 'none';
+export type DecisionRung = 'first' | 'corrected' | 'lola' | 'other-provider' | 'buttons' | 'words' | 'none';
 export interface DecisionEvent {
 	at: string;
 	conversationId: string;

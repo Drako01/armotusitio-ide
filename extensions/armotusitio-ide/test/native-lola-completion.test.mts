@@ -12,7 +12,8 @@ import { askLocalModel, localModelEndpoint } from '../src/native-local-model.ts'
 import { preferredProvider, type AgentMetric } from '../src/native-agent-metrics.ts';
 import { topDenials } from '../src/native-chat-commands.ts';
 import { saveRestorePoint } from '../src/native-delivery.ts';
-import { trainingSet, type NotebookExample } from '../src/native-lola-notebook.ts';
+import { provenGuess, trainingSet, type NotebookExample } from '../src/native-lola-notebook.ts';
+import { parseDesign } from '../src/native-roles.ts';
 import { recoveryAction } from '../src/native-error-catalog.ts';
 
 const t = (text: string, ...args: string[]): string => text.replace(/\{(\d)\}/g, (_, index: string) => args[Number(index)] ?? '');
@@ -61,4 +62,19 @@ test('A4 training lines carry only confirmed real examples; L6 fixes map known c
 		lines: trainingSet([example('confirmed', 'real'), example('dudoso', 'real'), example('confirmed', 'practice')]),
 		trust: recoveryAction(t, 'HARNESS_UNTRUSTED_WORKSPACE')?.command, disk: recoveryAction(t, 'HARNESS_SYSTEM_DISK_FULL')?.command, none: recoveryAction(t, 'HARNESS_TIMEOUT')
 	}, { lines: '{"prompt":"subi la rama","completion":{"route":"goal","delivery":"pull-request"}}', trust: 'workbench.trust.manage', disk: 'atsHarness.cleanup', none: undefined });
+});
+
+test('L8: the architect proposes which AI does each task; anything else is dropped', () => {
+	const design = parseDesign('```harness-design\n' + JSON.stringify({ tasks: [{ id: 'T1', title: 'api', files: ['a.ts'], dependsOn: [], provider: 'codex' }, { id: 'T2', title: 'ui', files: ['b.ts'], dependsOn: ['T1'], provider: 'gpt' }] }) + '\n```');
+	assert.deepEqual(design?.tasks.map(task => task.provider ?? null), ['codex', null]);
+});
+
+test('A3/A4: Lola decides only with enough measured cases and at least the assistants\' accuracy', () => {
+	const example = (index: number, label: NotebookExample['label'], shadow: NotebookExample['route']): NotebookExample => ({ id: String(index), at: '', request: 'r', route: 'edit', label, source: 'real', shadow });
+	const right = Array.from({ length: 30 }, (_, index) => example(index, 'confirmed', 'edit'));
+	assert.deepEqual({
+		proven: provenGuess([...right, example(99, 'descartado', 'edit')], 'shadow'),
+		few: provenGuess(right.slice(0, 10), 'shadow'),
+		worse: provenGuess([...right.slice(0, 20), ...Array.from({ length: 10 }, (_, index) => example(50 + index, 'confirmed', 'answer'))], 'shadow')
+	}, { proven: true, few: false, worse: false });
 });

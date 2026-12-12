@@ -124,7 +124,7 @@ export function deliveryPackage(content: DeliveryContent): string {
 	const lines = [
 		'# Entrega: ' + state.charter.objective.split('\n')[0].slice(0, 120), '',
 		'**Estado:** ' + state.status + (state.reason ? ' (' + state.reason + ')' : ''), '',
-		'## Qu\u00e9 se hizo', ...state.steps.map(step => '- ' + step.title + ' — ' + step.status + (step.metric === undefined ? '' : ' · m\u00e9trica ' + step.metric)), ''
+		'## Qu\u00e9 se hizo', ...state.steps.map(step => '- ' + step.title + (step.provider ? ' (' + step.provider + ')' : '') + ' — ' + step.status + (step.metric === undefined ? '' : ' · m\u00e9trica ' + step.metric)), ''
 	];
 	if (state.baseline !== undefined) { lines.push('## M\u00e9tricas', '- Antes: ' + state.baseline, '- Despu\u00e9s: ' + (metrics.at(-1) ?? state.baseline), ''); }
 	if (content.spec?.criteria.length) { lines.push('## Criterios de aceptaci\u00f3n', ...content.spec.criteria.map(criterion => '- ' + criterion.id + ': ' + criterion.then), ''); }

@@ -39,7 +39,7 @@ import type { Host, HarnessServices } from './native-harness-services.ts';
 import type { DecisionForm } from './native-decision-form.ts';
 import type { GoalEndListener } from './native-goal-integration.ts';
 import { RouteDecisionLog, TaskLedger } from './native-task-ledger.ts';
-import { LolaNotebook, RouteClassifier } from './native-lola-notebook.ts';
+import { LolaNotebook, RouteClassifier, provenGuess } from './native-lola-notebook.ts';
 import { askLocalModel, localModelEndpoint } from './native-local-model.ts';
 
 /** Longest part of a change's patch an independent reviewer receives. */
@@ -97,6 +97,15 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 				const endpoint = localModelEndpoint(configured.url, configured.model);
 				const local = endpoint ? (await askLocalModel(endpoint, event.request))?.route : undefined;
 				await notebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}), ...(local ? { local } : {}) });
+			},
+			ownRoute: async request => {
+				if (!settings.learning()) { return undefined; }
+				const examples = (await notebook.read()).examples;
+				const configured = settings.localModel();
+				const endpoint = localModelEndpoint(configured.url, configured.model);
+				if (endpoint && provenGuess(examples, 'local')) { return (await askLocalModel(endpoint, request))?.route; }
+				const guess = provenGuess(examples, 'shadow') ? RouteClassifier.train(examples).predict(request) : undefined;
+				return guess?.confident ? guess.route : undefined;
 			},
 			settled: async (conversationId, outcome, routes) => { if (settings.learning()) { await notebook.settle(conversationId, outcome, routes); } },
 			lesson: async ask => {

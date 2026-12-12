@@ -157,6 +157,8 @@ export interface LolaPorts {
 	learned?(event: { conversationId: string; request: string; form: DecisionForm; rung: DecisionRung; provider: NativeProvider; teachersAgree?: boolean }): Promise<void>;
 	/** The outcome that confirms or discards the conversation's latest example (A1), optionally only of these routes. */
 	settled?(conversationId: string, outcome: 'confirmed' | 'descartado', routes?: readonly TaskRoute[]): Promise<void>;
+	/** A3/A4: Lola's own route for a request, only when her guess is proven and sure; otherwise undefined and the AIs decide. */
+	ownRoute?(request: string): Promise<TaskRoute | undefined>;
 	/** The weekly class (teachers): one read-only call within the daily cap; returns the summary for the user. */
 	lesson?(ask: (instruction: string) => Promise<string | undefined>): Promise<string | undefined>;
 	/** The notebook itself, for the user's `/lola` view (list, label, delete, export). */
@@ -983,6 +985,12 @@ export class HarnessChatSession {
 			const fixed = await ask(provider, instruction + '\n\nYour previous answer:\n' + output.slice(-6000) + '\n\n' + correctionRequest(first.errors));
 			form = fixed ? parseDecisionForm(fixed).form : undefined;
 			rung = 'corrected';
+		}
+		// A3/A4: where Lola's own guess has proven itself, it decides the route instead of spending another AI call.
+		if (!form) {
+			const request = this.conversation.messages.filter(message => message.role === 'user').at(-1)?.text ?? '';
+			const route = await lola.ownRoute?.(request).catch(() => undefined);
+			if (route) { form = { route, reasons: [this.t('Lo decidi\u00f3 Lola con lo que aprendi\u00f3 en este proyecto.')] }; rung = 'lola'; }
 		}
 		if (!form) {
 			const fresh = await ask(other, instruction);

@@ -331,7 +331,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 		// A goal stopped without any change leaves no empty `harness/` branch behind (L2).
 		const changed = files.length > 0 || (!!lastCommit && !!delivery && lastCommit.trim() !== delivery.base);
 		if (report.status !== 'completed' && delivery && !changed) { await bestEffort(discardDelivery(delivery), 'discard empty delivery'); deliveries.delete(delivery.worktree); }
-		else if (report.status !== 'completed' && delivery) { stopped.set(state.goalId, { folder, charter, delivery, state }); }
+		else if (report.status !== 'completed' && delivery) { stopped.set(state.goalId, { folder, charter, delivery, state }); await bestEffort(rememberStopped(delivery.root, state.goalId, delivery), 'remember stopped goal'); }
 		options.onEnd?.(goalSummary(t, report, delivery, published, restore), { goalId: state.goalId, status: report.status, ...(report.reason ? { reason: report.reason } : {}), ...(delivery && changed ? { branch: delivery.branch } : {}), ...(lastCommit ? { lastCommit: lastCommit.trim() } : {}), stepsDone: state.steps.filter(step => step.status === 'done').length, changed });
 		void notifyWebhookSetting(message, report.status);
 		// A part of a multi-repo goal reports to its coordinator instead of asking.
@@ -359,6 +359,27 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 	/** Run one approved charter to the end in the background; the feed and notifications report it. */
 	/** Goals that stopped with work on their branch, kept so the chat can continue them on the same branch (L2). */
 	const stopped = new Map<string, { folder: Host; charter: GoalCharter; delivery: Delivery; state: GoalState }>();
+	/** Stopped goals survive a closed IDE (L2): their delivery is kept on disk; the charter and steps come from the journal. */
+	const stoppedFile = (root: string): string => path.join(metricsDirectory(root), 'goals', 'stopped.json');
+	const readStopped = async (root: string): Promise<Record<string, Delivery>> => {
+		try { const value: unknown = JSON.parse(await fs.readFile(stoppedFile(root), 'utf8')); return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, Delivery> : {}; } catch { return {}; }
+	};
+	const rememberStopped = async (root: string, goalId: string, delivery: Delivery | undefined): Promise<void> => {
+		const all = await readStopped(root);
+		if (delivery) { all[goalId] = delivery; } else { delete all[goalId]; }
+		await fs.mkdir(path.dirname(stoppedFile(root)), { recursive: true });
+		await fs.writeFile(stoppedFile(root), JSON.stringify(all));
+	};
+	/** A stopped goal from an earlier IDE session; the stored delivery must still point inside this project's delivery folder. */
+	const loadStopped = async (folder: Host, goalId: string): Promise<{ folder: Host; charter: GoalCharter; delivery: Delivery; state: GoalState } | undefined> => {
+		if (!/^[a-z0-9-]{1,64}$/.test(goalId)) { return undefined; }
+		const root = await fs.realpath(folder.uri.fsPath);
+		const delivery = (await readStopped(root))[goalId];
+		const storage = await fs.realpath(worktreeStorage(root, 'deliveries')).catch(() => worktreeStorage(root, 'deliveries'));
+		if (!delivery || delivery.root !== root || typeof delivery.worktree !== 'string' || !delivery.worktree.startsWith(storage + path.sep) || typeof delivery.branch !== 'string' || !delivery.branch.startsWith('harness/') || typeof delivery.base !== 'string') { return undefined; }
+		const state = await bestEffort(new FileGoalJournal(path.join(metricsDirectory(root), 'goals'), goalId).load(goalId), 'read stopped goal journal');
+		return state ? { folder, charter: state.charter, delivery, state } : undefined;
+	};
 	/**
 	 * L4: what a goal's agent asks mid-goal. A command the user allowed for this goal passes; anything else waits on one card,
 	 * with the goal listed as waiting for permission, and continues from that same step once answered. The floor never asks.
@@ -472,8 +493,9 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 	 */
 	const resumeStopped = async (goalId: string, previous: { folder: Host; charter: GoalCharter; delivery: Delivery; state: GoalState }, objective: string, onEnd?: GoalEndListener): Promise<GoalLaunch> => {
 		const head = await bestEffort(() => gitOutput(previous.delivery.worktree, ['rev-parse', 'HEAD']).then(String), 'read stopped goal head');
-		if (!head) { stopped.delete(goalId); return { started: false, reason: 'error', code: 'HARNESS_GOAL_RESUME_BRANCH_GONE' }; }
 		stopped.delete(goalId);
+		await bestEffort(rememberStopped(previous.delivery.root, goalId, undefined), 'forget stopped goal');
+		if (!head) { return { started: false, reason: 'error', code: 'HARNESS_GOAL_RESUME_BRANCH_GONE' }; }
 		const done = previous.state.steps.filter(step => step.status === 'done').map(step => '- ' + step.title);
 		const note = '\n\nThis continues a goal that stopped (' + (previous.state.reason ?? previous.state.status) + '). Steps already done, do not repeat them:\n' + (done.join('\n') || '- none') + '\nInspect the current state of the files before continuing.';
 		const charter: GoalCharter = { ...previous.charter, objective: objective + note };
@@ -674,7 +696,7 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 			// The chat shows the code and continues on the direct writer; the log keeps it for diagnosis.
 			try {
 				// L2: a validated continuation of a stopped goal resumes on its branch instead of starting from zero.
-				const previous = form?.continues ? stopped.get(form.continues) : undefined;
+				const previous = form?.continues ? stopped.get(form.continues) ?? await loadStopped(folder, form.continues) : undefined;
 				if (previous && previous.folder.uri.toString() === folder.uri.toString()) { return await resumeStopped(form!.continues!, previous, objective, onEnd); }
 				return await launchGoal(folder, objective, true, onEnd, form);
 			} catch (error) {

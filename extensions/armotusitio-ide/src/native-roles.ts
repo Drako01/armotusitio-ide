@@ -7,7 +7,7 @@
 export type GoalRole = 'analyst' | 'architect' | 'test-engineer' | 'implementer' | 'reviewer' | 'verifier';
 export interface Criterion { id: string; given?: string; when?: string; then: string }
 export interface Spec { size: 'question' | 'small' | 'goal'; criteria: Criterion[]; assumptions: string[]; risks: string[]; questions: string[]; impact: string[] }
-export interface DesignTask { id: string; title: string; files: string[]; dependsOn: string[]; tests?: boolean }
+export interface DesignTask { id: string; title: string; files: string[]; dependsOn: string[]; tests?: boolean; /** L8: the AI the architect proposes for this task; Lola only accepts one of the charter's two. */ provider?: 'claude' | 'codex' }
 export interface Design { tasks: DesignTask[]; decisions: string[] }
 export interface Finding { severity: 'blocking' | 'suggestion'; text: string; file?: string }
 export interface Review { findings: Finding[]; score: number }
@@ -43,7 +43,7 @@ export function parseDesign(answer: string): Design | undefined {
 	for (const item of value.tasks) {
 		const files = strings(item?.files, 100), dependsOn = strings(item?.dependsOn ?? [], 20);
 		if (!item || !id(item.id) || typeof item.title !== 'string' || !files || !dependsOn) { return undefined; }
-		tasks.push({ id: item.id, title: item.title.slice(0, 300), files, dependsOn, ...(item.tests === true ? { tests: true } : {}) });
+		tasks.push({ id: item.id, title: item.title.slice(0, 300), files, dependsOn, ...(item.tests === true ? { tests: true } : {}), ...(item.provider === 'claude' || item.provider === 'codex' ? { provider: item.provider } : {}) });
 	}
 	const ids = new Set(tasks.map(task => task.id));
 	if (ids.size !== tasks.length || tasks.some(task => task.dependsOn.some(dependency => !ids.has(dependency)))) { return undefined; }
@@ -83,7 +83,7 @@ export function parseVerification(answer: string): Verification | undefined {
 export function roleInstruction(role: GoalRole): string {
 	const shapes: Record<GoalRole, string> = {
 		analyst: 'Turn the request into a specification. Classify its size ("question", "small" or "goal"). Assume what is reasonable and list it as assumptions; ask only what changes the result and cannot be inferred, all at once. End with:\n```harness-spec\n{"size":"goal","criteria":[{"id":"C1","given":"...","when":"...","then":"..."}],"assumptions":[],"risks":[],"questions":[],"impact":["path/or/module"]}\n```',
-		architect: 'Design the change following the project architecture, skills and guides. Split it into tasks with dependencies; each file belongs to exactly one task. End with:\n```harness-design\n{"tasks":[{"id":"T1","title":"...","files":["..."],"dependsOn":[],"tests":false}],"decisions":["decision and trade-off"]}\n```',
+		architect: 'Design the change following the project architecture, skills and guides. Split it into tasks with dependencies; each file belongs to exactly one task. Optionally propose which AI does each task (\"claude\" or \"codex\"); the IDE decides. End with:\n```harness-design\n{"tasks":[{"id":"T1","title":"...","files":["..."],"dependsOn":[],"tests":false,"provider":"claude"}],"decisions":["decision and trade-off"]}\n```',
 		'test-engineer': 'Write the acceptance tests from the specification criteria, not from the implementation. Name each test after its criterion id.',
 		implementer: 'Implement only your task and its files. Do not touch files owned by other tasks.',
 		reviewer: 'Review the change against the specification, the architecture, security, duplication and the project rules. Read only. Score the quality of new tests from 0 to 10. End with:\n```harness-review\n{"findings":[{"severity":"blocking","text":"...","file":"..."}],"score":8}\n```',

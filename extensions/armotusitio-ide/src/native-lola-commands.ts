@@ -14,12 +14,12 @@ import type { DecisionEvent } from './native-task-ledger.ts';
 type Translate = (text: string, ...args: string[]) => string;
 
 /** L7: how decisions went, from the decision log: rungs of the ladder, second-opinion disagreements and nothing-ran turns. */
-export function decisionHealth(events: readonly DecisionEvent[]): { total: number; first: number; corrected: number; other: number; none: number; disagreements: number; topNeeds: Array<[string, number]> } {
+export function decisionHealth(events: readonly DecisionEvent[]): { total: number; first: number; corrected: number; lola: number; other: number; none: number; disagreements: number; topNeeds: Array<[string, number]> } {
 	const count = (rung: string) => events.filter(event => event.rung === rung).length;
 	const needs = new Map<string, number>();
 	for (const event of events) { for (const need of event.needs ?? []) { needs.set(need, (needs.get(need) ?? 0) + 1); } }
 	return {
-		total: events.length, first: count('first'), corrected: count('corrected'), other: count('other-provider'), none: count('none'),
+		total: events.length, first: count('first'), corrected: count('corrected'), lola: count('lola'), other: count('other-provider'), none: count('none'),
 		disagreements: events.filter(event => event.secondOpinion === 'disagree').length,
 		topNeeds: [...needs.entries()].sort((left, right) => right[1] - left[1]).slice(0, 5)
 	};
@@ -58,6 +58,7 @@ export async function runLolaCommand(words: readonly string[], lola: LolaPorts |
 		shadow.measured ? t('En sombra acert\u00f3 la ruta {0} de {1} veces (no decide nada todav\u00eda).', String(shadow.right), String(shadow.measured)) : t('En sombra todav\u00eda no hay casos confirmados para medir.'),
 		t('Decisiones: {0}. Al primer intento: {1}; corregidas por la misma IA: {2}; por la otra IA: {3}; sin decisi\u00f3n: {4}; desacuerdos de la doble opini\u00f3n: {5}.', String(health.total), String(health.first), String(health.corrected), String(health.other), String(health.none), String(health.disagreements)),
 		...(health.topNeeds.length ? [t('Permisos m\u00e1s pedidos: {0}.', health.topNeeds.map(([need, count]) => need + ' (' + count + ')').join(', '))] : []),
+		...(health.lola ? [t('Lola decidi\u00f3 sola {0} veces, donde ya hab\u00eda demostrado acertar.', String(health.lola))] : []),
 		...(denials.length ? [t('Comandos que m\u00e1s se negaron: {0}. Si los us\u00e1s seguido, permitilos con /permisos.', denials.map(([command, count]) => command + ' (' + count + ')').join(', '))] : []),
 		...(proposed.length ? [t('Preferencias propuestas (aprob\u00e1 con /lola preferencias aprobar ID):'), ...proposed.map(item => '- ' + item.id + ': ' + item.text)] : []),
 		...(book.lessons.length ? [t('\u00daltima clase: {0}', book.lessons.at(-1)!.summary)] : []),

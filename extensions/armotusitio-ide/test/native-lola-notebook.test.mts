@@ -62,6 +62,6 @@ test('A3: the classifier learns the route from confirmed examples only and is me
 test('L7: decision health counts the ladder rungs, disagreements and the most requested needs', () => {
 	const event = (rung: string, extra: object = {}) => ({ at: '', conversationId: 'c', provider: 'claude', rung: rung as 'first', action: 'x', ...extra });
 	assert.deepStrictEqual(decisionHealth([event('first', { needs: ['git-push', 'pull-request'] }), event('corrected', { needs: ['git-push'] }), event('none', { secondOpinion: 'disagree' })]), {
-		total: 3, first: 1, corrected: 1, other: 0, none: 1, disagreements: 1, topNeeds: [['git-push', 2], ['pull-request', 1]]
+		total: 3, first: 1, corrected: 1, lola: 0, other: 0, none: 1, disagreements: 1, topNeeds: [['git-push', 2], ['pull-request', 1]]
 	});
 });

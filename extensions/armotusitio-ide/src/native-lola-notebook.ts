@@ -237,6 +237,19 @@ export class RouteClassifier {
 	}
 }
 
+/** Fewest measured cases before Lola's own guess may decide (A3, A4). */
+const MIN_PROVEN = 30;
+/**
+ * A3/A4: whether Lola's own guess (the classifier or the local model) has earned the right to decide the route: enough
+ * measured cases and at least the assistants' own accuracy on the same notebook (confirmed over confirmed plus discarded).
+ */
+export function provenGuess(examples: readonly NotebookExample[], guess: 'shadow' | 'local'): boolean {
+	const own = shadowAccuracy(examples, guess);
+	const real = examples.filter(item => item.source === 'real' && item.label !== 'dudoso');
+	const assistants = real.length ? real.filter(item => item.label === 'confirmed').length / real.length : 1;
+	return own.measured >= MIN_PROVEN && own.right / own.measured >= assistants;
+}
+
 /** Shadow accuracy against the outcome: confirmed real and approved exam cases only, never practice. */
 export function shadowAccuracy(examples: readonly NotebookExample[], guess: 'shadow' | 'local' = 'shadow'): { measured: number; right: number } {
 	const measured = examples.filter(item => item[guess] && item.label === 'confirmed' && (item.source === 'real' || item.source === 'exam'));
