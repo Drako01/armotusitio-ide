@@ -18,7 +18,7 @@ import { diagnoseProvider } from './native-provider-diagnostics.ts';
 import { listProviderModels } from './native-provider-models.ts';
 import { authorizeMcpServer } from './native-mcp-oauth.ts';
 import { describeExtensionServers, windowExtensionServers } from './native-extension-mcp.ts';
-import { recoveryHint } from './native-error-catalog.ts';
+import { recoveryAction, recoveryHint } from './native-error-catalog.ts';
 import { validModel, validEffort } from './native-providers.ts';
 import { endpoint } from './mcp.ts';
 import { TtlCache } from './native-ttl-cache.ts';
@@ -203,7 +203,7 @@ function labels(t: any) {
 		needs: { service: t('un servicio'), credential: t('una credencial'), policy: t('un permiso'), decision: t('una decisi\u00f3n tuya'), toolchain: t('una herramienta'), disk: t('espacio en disco') },
 		needsNext: {
 			service: t('Levant\u00e1 el servicio (por ejemplo Docker) y toc\u00e1 Continuar.'),
-			credential: t('Inici\u00e1 sesi\u00f3n en esa herramienta (por ejemplo gh auth login) y toc\u00e1 Continuar.'),
+			credential: t('A gh el IDE le pasa tu sesi\u00f3n solo en los comandos aprobados: si igual falla, abr\u00ed tu terminal, corr\u00e9 gh auth status y, si no hay sesi\u00f3n, gh auth login. Para otra herramienta, inici\u00e1 sesi\u00f3n en ella. Despu\u00e9s toc\u00e1 Continuar.'),
 			policy: t('Revis\u00e1 /permisos: aprob\u00e1 la acci\u00f3n cuando la pida o quit\u00e1 la regla que la bloquea, y toc\u00e1 Continuar.'),
 			decision: t('Respond\u00e9 la pregunta en el chat y toc\u00e1 Continuar.'),
 			toolchain: t('Corr\u00e9 /doctor, segu\u00ed lo que indica y toc\u00e1 Continuar.'),
@@ -217,7 +217,7 @@ function labels(t: any) {
 		checkpointRestorable: t('se puede restaurar'), checkpointConflict: t('cambi\u00f3 despu\u00e9s: se preserva'), checkpointRestore: t('Restaurar'), checkpointDiff: t('Ver cambios'), close: t('Cerrar'),
 		checkpointBlocked: t('Un archivo cambi\u00f3 despu\u00e9s de la herramienta: restaurar no tocar\u00eda nada. Revis\u00e1 el diff.'), checkpointKind: { edit: t('edici\u00f3n'), command: t('comando') },
 		goals: t('Objetivos aut\u00f3nomos en curso'), goalPause: t('Pausar'), goalStop: t('Detener'), goalQuestions: t('Preguntas pendientes'), goalSince: t('desde {0}', '{0}'),
-		goalStatus: { running: t('en ejecuci\u00f3n'), pausing: t('pausa pedida'), stopping: t('detenci\u00f3n pedida'), 'waiting-answers': t('espera tus respuestas') },
+		goalStatus: { running: t('en ejecuci\u00f3n'), pausing: t('pausa pedida'), stopping: t('detenci\u00f3n pedida'), 'waiting-answers': t('espera tus respuestas'), 'waiting-permission': t('espera tu permiso') },
 		approvals: t('Aprobaciones pendientes'), allowOnce: t('Permitir una vez'), allowTask: t('Esta tarea'), allowSession: t('Esta sesi\u00f3n'), account: t('Cuenta de {0}', '{0}'), accountIde: t('Cuenta del IDE'), accountManage: t('Administrar cuentas\u2026'), accountSplit: t('Esta conversaci\u00f3n sigue con {0}; el pr\u00f3ximo mensaje usar\u00e1 {1}.', '{0}', '{1}'), authState: { authenticated: t('Autenticada'), 'not-authenticated': t('Sin sesi\u00f3n'), unknown: t('Estado desconocido'), 'cli-unavailable': t('CLI no disponible') }, allowAlways: t('Siempre en este proyecto'), allowFamily: t('Siempre \u00ab{0}\u00bb', '{0}'), allowGlobal: t('En todos mis proyectos'), globalRule: t('\u00abEn todos mis proyectos\u00bb se ofrece solo para comandos de inspecci\u00f3n y vale en cualquier proyecto.'), denyApproval: t('Denegar'),
 		alwaysRule: t('\u00abSiempre en este proyecto\u00bb guarda la regla \u00ab{0}\u00bb en {1}; \u00abEsta tarea\u00bb y \u00abEsta sesi\u00f3n\u00bb no guardan nada.', '{0}', '{1}'), permissionsFile: '~/.armotusitio/permissions.json',
 		noRemember: {
@@ -809,6 +809,9 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 				}
 			}
 			if (action === 'openHome') { await vscode.commands.executeCommand('atsIde.home'); }
+			// L6: only a code the catalog maps to a fix runs a command; anything else is ignored.
+			const fix = action === 'fix' && typeof message.code === 'string' ? recoveryAction(t, message.code) : undefined;
+			if (fix) { await vscode.commands.executeCommand(fix.command); }
 			if (action === 'cancel') { session.cancel(); }
 			if (action === 'provider' && oneOf(CHAT_PROVIDER_CHOICES, message.provider)) { await session.selectProvider(message.provider); }
 			if (action === 'accounts') { await vscode.commands.executeCommand('atsHarness.accounts.open'); void refreshAccounts(folder).catch(() => undefined); }
@@ -898,7 +901,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 				const listeners = participantObservers.get(key); listeners?.delete(observer); if (!listeners?.size) { participantObservers.delete(key); }
 			}
 		});
-		participant.iconPath = vscode.Uri.joinPath(context.extensionUri, 'resources', 'logo.png');
+		participant.iconPath = vscode.Uri.joinPath(context.extensionUri, 'resources', 'lola.png');
 		context.subscriptions.push(participant);
 	}
 	const resources = vscode.Uri.joinPath(context.extensionUri, 'resources');
@@ -909,7 +912,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 		current.webview.options = surfaceOptions;
 		const nonce = randomBytes(24).toString('base64');
 		const uri = (name: any) => current.webview.asWebviewUri(vscode.Uri.joinPath(resources, name)).toString();
-		current.webview.html = `<!doctype html><html lang="es-AR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${current.webview.cspSource} data:; style-src ${current.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri('chat.css')}"><title>Lola</title></head><body><div id="app" class="chat-app" data-logo="${uri('logo.png')}"></div><script nonce="${nonce}" src="${current.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'dist', 'chat.js'))}"></script></body></html>`;
+		current.webview.html = `<!doctype html><html lang="es-AR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${current.webview.cspSource} data:; style-src ${current.webview.cspSource}; script-src 'nonce-${nonce}';"><link rel="stylesheet" href="${uri('chat.css')}"><title>Lola</title></head><body><div id="app" class="chat-app" data-logo="${uri('lola.png')}"></div><script nonce="${nonce}" src="${current.webview.asWebviewUri(vscode.Uri.joinPath(context.extensionUri, 'dist', 'chat.js'))}"></script></body></html>`;
 		const subscriptions = [current.webview.onDidReceiveMessage((raw: unknown) => {
 			// The webview is the untrusted side: only a known action made of plain data is dispatched (audit P09).
 			const message = parseChatMessage(raw);

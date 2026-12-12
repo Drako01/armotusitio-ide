@@ -72,17 +72,19 @@ export class GoalOrchestrator {
 	}
 
 	/** Run one step: the agent, its continuations, then the charter, the guards and the gates on what it really did. */
-	private async step(title: string, role: GoalRole, instruction: string): Promise<{ outcome: RunOutcome; accepted: boolean; rejection: string[] }> {
+	private async step(title: string, role: GoalRole, instruction: string, proposed?: NativeProvider): Promise<{ outcome: RunOutcome; accepted: boolean; rejection: string[] }> {
 		const index = this.state.steps.length + 1;
-		await this.record({ type: 'step-start', at: this.at(), index, title, role });
 		const charter = this.state.charter;
-		let result = await this.ports.runAgent({ role, provider: charter.providers.preferred, instruction: instruction + '\n\n' + roleInstruction(role), readOnly: false });
+		// L8: the architect may propose the other AI for a task; Lola accepts only one of the charter's providers.
+		const provider = proposed && (proposed === charter.providers.preferred || proposed === charter.providers.fallback) ? proposed : charter.providers.preferred;
+		await this.record({ type: 'step-start', at: this.at(), index, title, role, provider });
+		let result = await this.ports.runAgent({ role, provider, instruction: instruction + '\n\n' + roleInstruction(role), readOnly: false });
 		this.runs++;
 		let outcome = classifyRun({ agent: result.agent, verification: 'skipped', diff: result.diff });
 		let patch = result.patch;
 		// A step cut by its budget continues on its own: the charter already authorized it.
 		for (let attempt = 0; outcome.kind === 'partial' && attempt < MAX_AUTO_CONTINUES && this.budgetLeft(); attempt++) {
-			result = await this.ports.runAgent({ role, provider: charter.providers.preferred, instruction: 'Continue the current task from where you stopped. Do not redo completed work.', readOnly: false, ...(outcome.sessionId ? { resumeSession: outcome.sessionId } : {}) });
+			result = await this.ports.runAgent({ role, provider, instruction: 'Continue the current task from where you stopped. Do not redo completed work.', readOnly: false, ...(outcome.sessionId ? { resumeSession: outcome.sessionId } : {}) });
 			this.runs++;
 			patch += '\n' + result.patch;
 			outcome = classifyRun({ agent: result.agent, verification: 'skipped', diff: { ...result.diff, files: [...outcome.diff.files, ...result.diff.files], count: outcome.diff.count + result.diff.count } });
@@ -150,7 +152,7 @@ export class GoalOrchestrator {
 		const runTask = async (task: DesignTask | undefined, batch: number): Promise<GoalReport | undefined> => {
 			const title = task ? task.id + ': ' + task.title : charter.size === 'small' ? charter.objective.slice(0, 120) : 'Tanda ' + batch;
 			const instruction = context + (task ? '\n\nYour task ' + task.id + ': ' + task.title + '\nFiles you own: ' + task.files.join(', ') : '\n\nDo the next batch of work towards the objective.');
-			let result = await this.step(title, task?.tests ? 'test-engineer' : 'implementer', instruction);
+			let result = await this.step(title, task?.tests ? 'test-engineer' : 'implementer', instruction, task?.provider);
 			while (!result.accepted && corrections < MAX_CORRECTIONS && this.budgetLeft()) {
 				if (result.outcome.kind === 'blocked' || result.rejection.includes('service-unavailable')) { return this.end('blocked', result.outcome.reason ?? 'service-unavailable'); }
 				// The AI provider itself failed: a correction would fail the same way, so stop and say so.
@@ -158,7 +160,7 @@ export class GoalOrchestrator {
 				// The user's edit is never overwritten: the goal stops in conflict and both changes stay.
 				if (result.rejection.some(reason => reason.startsWith('user-edit-conflict'))) { return this.end('paused', 'conflict:' + result.rejection.filter(reason => reason.startsWith('user-edit-conflict')).join(',')); }
 				corrections++;
-				result = await this.step('Correcci\u00f3n de ' + title, 'implementer', instruction + '\n\nThe previous attempt was rejected by the IDE for: ' + result.rejection.join('; ') + '. Fix exactly that, keeping the scope.');
+				result = await this.step('Correcci\u00f3n de ' + title, 'implementer', instruction + '\n\nThe previous attempt was rejected by the IDE for: ' + result.rejection.join('; ') + '. Fix exactly that, keeping the scope.', task?.provider);
 			}
 			if (!result.accepted) { return this.end('blocked', 'step-rejected:' + (result.rejection.join(';') || result.outcome.kind + (result.outcome.reason ? '-' + result.outcome.reason : ''))); }
 			return this.interruption(refs);
@@ -196,10 +198,31 @@ export class GoalOrchestrator {
 	}
 }
 
+/** What a charter forbids when the request says nothing: the historical list, kept for compatibility. */
+export const DEFAULT_FORBIDDEN: readonly string[] = ['git', 'new-dependencies', 'publish'];
+/** The fixed floor (master plan 3.2): never negotiable, whatever the request asks. */
+export const FLOOR_FORBIDDEN: readonly string[] = ['publish', 'force-push', 'delete-remote-branch', 'reset-hard'];
+const GIT_STEPS: readonly string[] = ['git-fetch', 'git-merge', 'git-commit', 'git-push', 'pull-request'];
+
+/**
+ * The forbidden list of a charter (L3): the floor, plus every git step and new dependencies the request did not ask for,
+ * minus nothing the user's deny rules forbid (`denied` always stays). Without needs it is the historical list.
+ */
+export function charterForbidden(needs: readonly string[] | undefined, denied: readonly string[] = []): string[] {
+	if (!needs?.length) { return [...new Set([...DEFAULT_FORBIDDEN, ...denied])]; }
+	const asked = new Set(needs);
+	return [...new Set([
+		...FLOOR_FORBIDDEN,
+		...GIT_STEPS.filter(step => !asked.has(step)),
+		...(asked.has('dependency') ? [] : ['new-dependencies']),
+		...denied
+	])];
+}
+
 /** Charter with safe defaults for a plain instruction; the user reviews it before anything runs. */
-export function defaultCharter(objective: string, provider: NativeProvider, other: NativeProvider | undefined, options: { metric?: GoalCharter['metric']; target?: number; allowProduction?: boolean; delivery?: GoalCharter['delivery'] } = {}): GoalCharter {
+export function defaultCharter(objective: string, provider: NativeProvider, other: NativeProvider | undefined, options: { metric?: GoalCharter['metric']; target?: number; allowProduction?: boolean; delivery?: GoalCharter['delivery']; needs?: readonly string[]; denied?: readonly string[] } = {}): GoalCharter {
 	return {
-		objective, size: 'goal', scope: [], forbidden: ['git', 'new-dependencies', 'publish'], allowProduction: options.allowProduction ?? true,
+		objective, size: 'goal', scope: [], forbidden: charterForbidden(options.needs, options.denied), allowProduction: options.allowProduction ?? true,
 		done: options.target !== undefined ? [{ id: 'metric', description: 'M\u00e9trica \u2265 ' + options.target, check: { metric: { atLeast: options.target } } }] : [],
 		budget: { maxRuns: 12, maxMinutes: 240, maxTurnsPerRun: 50 }, assumptions: [], delivery: options.delivery ?? 'working-tree',
 		providers: { preferred: provider, ...(other ? { fallback: other } : {}) }, ...(options.metric ? { metric: options.metric } : {})

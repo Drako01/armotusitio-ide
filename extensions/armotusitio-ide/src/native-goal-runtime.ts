@@ -21,6 +21,7 @@ import { captureRefs, editConflicts, gitBlockers } from './native-user-activity.
 import { gitOutput } from './native-git.ts';
 import type { GoalPorts } from './native-orchestrator.ts';
 import type { GoalCharter } from './native-goal.ts';
+import type { DecisionForm } from './native-decision-form.ts';
 import type { GoalState } from './native-goal-journal.ts';
 import type { DoneItem } from './native-dod.ts';
 import type { GoalRole } from './native-roles.ts';
@@ -156,14 +157,37 @@ export function createGoalPorts(deps: GoalRuntimeDeps): GoalPorts {
 	};
 }
 
+/** The coverage metric command of the project the request names (or the only Go project). */
+function coverageMetric(text: string, ecosystems: ReadonlyArray<{ path: string; ecosystem: string }>): GoalCharter['metric'] | undefined {
+	const go = ecosystems.find(project => project.ecosystem === 'go' && (text.includes(project.path) || ecosystems.length === 1)) ?? ecosystems.find(project => project.ecosystem === 'go');
+	return go ? { command: 'go', args: ['test', './...', '-count=1', '-cover'], cwd: go.path, parse: 'go-coverage' } : undefined;
+}
+
+export type GoalOptions = ReturnType<typeof inferGoalOptions>;
+
+/**
+ * Charter options from the decision form (L1). Each field the assistant filled wins; a field it left out falls back to
+ * the words matched by `inferGoalOptions`, which stays as the last resort (master plan 2.1).
+ */
+export function formGoalOptions(form: Pick<DecisionForm, 'target' | 'allowProduction' | 'delivery' | 'task'> | undefined, inferred: GoalOptions, ecosystems: ReadonlyArray<{ path: string; ecosystem: string }> = []): GoalOptions {
+	if (!form) { return inferred; }
+	const metric = form.target !== undefined ? inferred.metric ?? coverageMetric((form.task ?? '').toLowerCase(), ecosystems) : inferred.metric;
+	const target = form.target ?? inferred.target;
+	return {
+		...(target !== undefined ? { target } : {}),
+		allowProduction: form.allowProduction ?? inferred.allowProduction,
+		...(metric ? { metric } : {}),
+		publish: form.delivery ? form.delivery === 'pull-request' : inferred.publish
+	};
+}
+
 /** Charter options inferred from a plain instruction: a coverage target, "without touching production", the metric command. */
 export function inferGoalOptions(objective: string, ecosystems: ReadonlyArray<{ path: string; ecosystem: string }>): { target?: number; allowProduction: boolean; metric?: GoalCharter['metric']; publish: boolean } {
 	const text = objective.toLowerCase();
 	const coverage = /cobertura|coverage/.test(text);
 	const target = coverage ? Number(/(\d{1,3}(?:[.,]\d+)?)\s*%/.exec(text)?.[1].replace(',', '.')) : NaN;
 	const allowProduction = !/sin tocar (el )?(c\u00f3digo de )?producci\u00f3n|without touching production|no production/.test(text);
-	const go = ecosystems.find(project => project.ecosystem === 'go' && (text.includes(project.path) || ecosystems.length === 1)) ?? ecosystems.find(project => project.ecosystem === 'go');
-	const metric: GoalCharter['metric'] | undefined = coverage && go ? { command: 'go', args: ['test', './...', '-count=1', '-cover'], cwd: go.path, parse: 'go-coverage' } : undefined;
+	const metric = coverage ? coverageMetric(text, ecosystems) : undefined;
 	// The request asks for the delivery itself: push the branch and open the pull request when the goal is done.
 	const publish = /\bPRs?\b/.test(objective) || /pull\s*requests?|\bpush\b|sub[i\u00ed]\s+(?:los\s+cambios|la\s+rama)/i.test(objective);
 	return { ...(Number.isFinite(target) ? { target } : {}), allowProduction, ...(metric ? { metric } : {}), publish };

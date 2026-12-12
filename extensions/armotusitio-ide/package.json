@@ -310,6 +310,48 @@
 					"scope": "application",
 					"description": "Permite que Lola modifique proyectos con Harness propio solo mientras el motor del proyecto confirme un lease exclusivo de escritura (protocolo v2). Si el motor no lo declara, lo ignora o crea tareas durante la ejecucion, la escritura se rechaza o se informa como violacion. Desactivado por defecto."
 				},
+				"atsHarness.decisionSecondOpinion": {
+					"type": "boolean",
+					"default": false,
+					"description": "Doble opinion: cuando un pedido sube una rama, abre un PR, une ramas o usa un permiso dado en el chat, la otra IA llena la misma decision por su cuenta. Si no coinciden, Lola no ejecuta y te pregunta."
+				},
+				"atsHarness.learning": {
+					"type": "string",
+					"enum": [
+						"on",
+						"off"
+					],
+					"default": "on",
+					"description": "Cuaderno de Lola: guarda en tu computadora cada decision y como termino (sin secretos), para que Lola aprenda. Nunca se sube a ningun lado; podes verlo, exportarlo y borrarlo."
+				},
+				"atsHarness.learningTeaching": {
+					"type": [
+						"string",
+						"number"
+					],
+					"default": "on",
+					"description": "Clases de Claude y Codex para Lola: 'on' (tope de 20 llamadas por dia), 'off', o el numero de llamadas por dia. Solo corren con el IDE quieto; tu trabajo siempre va primero."
+				},
+				"atsHarness.localModelUrl": {
+					"type": "string",
+					"default": "",
+					"description": "Modelo propio de Lola, en sombra: direccion de un servidor local compatible con Ollama (por ejemplo http://127.0.0.1:11434). Solo se aceptan direcciones de tu computadora; vacio lo apaga. Nunca decide: solo se mide."
+				},
+				"atsHarness.localModelName": {
+					"type": "string",
+					"default": "",
+					"description": "Nombre del modelo local de Lola en ese servidor (por ejemplo qwen2.5:3b)."
+				},
+				"atsHarness.storageCleanup": {
+					"type": "string",
+					"enum": [
+						"auto",
+						"ask",
+						"off"
+					],
+					"default": "auto",
+					"description": "Recolector de Lola: 'auto' limpia una vez por dia lo que el harness ya no usa, 'ask' solo informa y pregunta, 'off' no limpia."
+				},
 				"atsHarness.actRouting": {
 					"type": "string",
 					"enum": [
@@ -395,11 +437,12 @@
 					"type": "string",
 					"enum": [
 						"claude",
-						"codex"
+						"codex",
+						"auto"
 					],
 					"default": "claude",
 					"scope": "application",
-					"description": "Proveedor principal de los objetivos autonomos. El revisor usa el otro proveedor cuando esta disponible."
+					"description": "Proveedor principal de los objetivos autonomos. El revisor usa el otro proveedor cuando esta disponible. Con auto, Lola elige el que fallo menos en el historial del proyecto y lo muestra en la carta."
 				},
 				"atsHarness.agentCommands.allow": {
 					"type": "array",
@@ -618,6 +661,10 @@
 			{
 				"command": "atsHarness.decisions",
 				"title": "ArmoTuSitio: Decisiones del proyecto"
+			},
+			{
+				"command": "atsHarness.cleanup",
+				"title": "Lola: Limpiar"
 			},
 			{
 				"command": "atsHarness.submitReview",

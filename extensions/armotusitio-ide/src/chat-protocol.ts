@@ -12,7 +12,7 @@ export const CHAT_ACTIONS = [
 	'ready', 'draft', 'expandChat', 'sidebarChat', 'project', 'mcpCheck', 'providerCheck', 'mcpConfigure', 'mcpChangeKey', 'mcpEnable', 'mcpSettings',
 	'openTasks', 'setupCheck', 'complete', 'openLink', 'dictate', 'openFile', 'checkpoints', 'checkpointDiff', 'sessions', 'send', 'approve', 'continue', 'retryReview',
 	'discard', 'goal', 'approval', 'question', 'questionSkip', 'inlineDiff', 'openDiff', 'revertFile', 'unqueue', 'resumeSuspended', 'editSuspended',
-	'discardSuspended', 'rewind', 'openHome', 'cancel', 'provider', 'accounts', 'account', 'model', 'sandbox', 'mode', 'effort', 'reset'
+	'discardSuspended', 'rewind', 'openHome', 'fix', 'cancel', 'provider', 'accounts', 'account', 'model', 'sandbox', 'mode', 'effort', 'reset'
 ] as const;
 export type ChatAction = typeof CHAT_ACTIONS[number];
 /** One message the chat webview sends; each handler narrows the fields it reads. */

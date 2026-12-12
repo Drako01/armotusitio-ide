@@ -15,6 +15,8 @@ export interface GoalStep {
 	title: string;
 	/** Agent role that ran the step (block P). */
 	role?: string;
+	/** The AI that ran the step (L8), so the journal shows what each one did. */
+	provider?: string;
 	status: 'running' | 'done' | 'rejected' | 'failed';
 	outcome?: RunOutcome;
 	/** Metric measured by the IDE after the step (block M), never the agent's own claim. */
@@ -26,7 +28,7 @@ export interface GoalStep {
 }
 export type JournalEntry =
 	| { type: 'charter'; at: string; charter: GoalCharter; baseline?: number; baseCommit?: string }
-	| { type: 'step-start'; at: string; index: number; title: string; role?: string }
+	| { type: 'step-start'; at: string; index: number; title: string; role?: string; provider?: string }
 	| { type: 'step-end'; at: string; index: number; status: GoalStep['status']; outcome?: RunOutcome; metric?: number; rejection?: string[] }
 	| { type: 'question'; at: string; id: string; text: string }
 	| { type: 'answer'; at: string; id: string; text: string }
@@ -59,7 +61,7 @@ export function replayJournal(goalId: string, entries: readonly JournalEntry[]):
 	for (const entry of entries) {
 		state.updatedAt = entry.at;
 		// Replaying is idempotent: a duplicated record (a retried append, a merged journal) never doubles a step or a question.
-		if (entry.type === 'step-start' && !state.steps.some(step => step.index === entry.index && step.status === 'running')) { state.steps.push({ index: entry.index, title: entry.title, role: entry.role, status: 'running', startedAt: entry.at }); }
+		if (entry.type === 'step-start' && !state.steps.some(step => step.index === entry.index && step.status === 'running')) { state.steps.push({ index: entry.index, title: entry.title, role: entry.role, ...(entry.provider ? { provider: entry.provider } : {}), status: 'running', startedAt: entry.at }); }
 		if (entry.type === 'step-end') {
 			const step = state.steps.find(item => item.index === entry.index && item.status === 'running');
 			if (step) { Object.assign(step, { status: entry.status, outcome: entry.outcome, metric: entry.metric, rejection: entry.rejection, endedAt: entry.at }); }

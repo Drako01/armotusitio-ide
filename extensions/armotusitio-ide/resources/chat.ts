@@ -813,6 +813,12 @@ function messageNode(message: any): HTMLElement {
 	if (message.run) { node.append(runSummary(message.run, message.id)); }
 	if (message.text) { node.append(markdown(message.text)); }
 	if (message.plan) { node.append(planCard(message)); }
+	// A failure with a direct fix offers it; the host only runs fixes its catalog knows.
+	if (message.fix && typeof message.fix.label === 'string' && typeof message.fix.code === 'string') {
+		const fix = el('button', 'link-button', message.fix.label) as HTMLButtonElement; fix.type = 'button';
+		fix.addEventListener('click', () => api.postMessage({ action: 'fix', code: message.fix.code }));
+		node.append(fix);
+	}
 	// A run card without an answer has nothing to copy: no button that does nothing.
 	if ((message.role === 'assistant' || message.run) && message.text) {
 		node.append(copyButton(message.text, 'link-button copy', L.copyMessage));

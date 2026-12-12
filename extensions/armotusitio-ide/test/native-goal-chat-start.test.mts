@@ -32,6 +32,7 @@ function host(root: string, mcp: { enabled(): boolean; client: { tools(): Promis
 		commandExtras: () => [], providerCallsPer24h: () => 0, resultCache: async () => ({ get: async () => undefined, set: async () => undefined, backend: 'disk', describe: () => '' }),
 		environmentTemplates: async () => [], systemExec: async () => ({ code: 0, output: '' }), doctorFor: async () => [], servicePreflight: async () => true,
 		launchAgent: async () => { throw Error('HARNESS_TEST_NO_AGENT'); },
+		approvalCard: () => async () => 'deny',
 		deliveryGitTool: () => async () => ({ isError: true, text: 'DENIED: test' }),
 		execSurfaceGuard: () => ({ check: async () => undefined })
 	};

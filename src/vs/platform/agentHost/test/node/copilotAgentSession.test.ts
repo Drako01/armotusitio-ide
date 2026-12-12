@@ -116,6 +116,7 @@ import { buildSandboxConfigForSdk, type SandboxConfig } from '../../node/copilot
 import { ActiveClientToolSet, structuralToolsEqual } from '../../node/activeClientState.js';
 import { AgentHostClientConnectionService, IAgentHostClientConnectionService } from '../../node/agentHostClientConnectionService.js';
 import { type CopilotSessionLaunchPlan, type IActiveClientSnapshot, type ICopilotClientToolConfiguration, type ICopilotSessionLauncher, type ICopilotSessionRuntime } from '../../node/copilot/copilotSessionLauncher.js';
+import { getModelSourcePlaceholder } from '../../node/copilot/copilotModelSources.js';
 import type { ICopilotConnectorServers } from '../../node/copilot/copilotConnectors.js';
 import type { ILocalModelProvider } from '../../node/copilot/localModelBridge/localModelProvider.js';
 import { createSentinelContribution, FakeLocalModelProvider, MAI_ROW } from './localModelBridge/fakeLocalModelProvider.js';
@@ -142,6 +143,7 @@ import { AgentHostCopilotExecutionSubagentEnabledSettingId, AgentHostCopilotExec
 import { setAdvertisedAutoModeTiers } from '../../common/autoModeTiers.js';
 import { TestExperimentTriggerTelemetryService } from '../../../telemetry/test/common/experimentTriggerTestUtils.js';
 import { SEMANTIC_SEARCH_TOOL_NAME } from '../../common/semanticSearchConstants.js';
+import { CopilotConnectorToolName } from '../../common/copilotConnectorToolNames.js';
 import { withAgentToolOrigin } from '../../common/meta/agentToolDefinitionMeta.js';
 import { CLIENT_TOOL_SEARCH_REFERENCE_NAME, RUNTIME_TOOL_SEARCH_TOOL_NAME } from '../../common/toolSearchConstants.js';
 import { AgentHostSandboxConfigKey, AgentHostSandboxKey } from '../../common/sandboxConfigSchema.js';
@@ -158,7 +160,7 @@ import { readSessionArtifacts } from '../../common/sessionArtifacts.js';
 import { AgentServerToolHost } from '../../node/shared/agentServerToolHost.js';
 import { artifactServerToolDefinitions, createArtifactServerToolGroup } from '../../node/shared/artifactServerTools.js';
 import { IAgentHostGitService } from '../../common/agentHostGitService.js';
-import { ICopilotApiService, type ICopilotApiServiceRequestOptions, type ICopilotUtilityChatCompletionRequest, type IRestrictedTelemetryContext } from '../../node/shared/copilotApiService.js';
+import { ICopilotApiService, type ICopilotApiServiceRequestOptions, type IRestrictedTelemetryContext } from '../../node/shared/copilotApiService.js';
 import { IAgentHostGitHubEndpointService } from '../../node/agentHostGitHubEndpointService.js';
 import type { IAgentHostRestrictedTelemetry, IAgentHostRestrictedTelemetryContext, IAgentHostInternalTelemetryContext, TelemetryMeasurements, TelemetryProps } from '../../node/agentHostRestrictedTelemetry.js';
 import { createTestGitHubEndpointService } from './testGitHubEndpointService.js';
@@ -379,6 +381,8 @@ class MockCopilotSession {
 	} = { commands: [] };
 	commandInvokeResult: Awaited<ReturnType<CopilotSession['rpc']['commands']['invoke']>> = { kind: 'text', text: '' };
 	commandInvokeError: Error | undefined;
+	/** What the runtime waits for before it lists or runs commands. */
+	commandHold: Promise<unknown> | undefined;
 	messages: SessionEvent[] = [];
 	currentToolMetadata: CurrentToolMetadata[] = [];
 	currentToolMetadataReads = 0;
@@ -805,11 +809,13 @@ class MockCopilotSession {
 			list: async (params?: unknown) => {
 				this.commandListCalls.push(params ?? null);
 				this.onCommandList?.();
+				await this.commandHold;
 				return this.commandListResult;
 			},
 			invoke: async (params: { name: string; input?: string }) => {
 				this.operationLog.push('commands.invoke');
 				this.commandInvokeCalls.push(params);
+				await this.commandHold;
 				if (this.commandInvokeError) {
 					throw this.commandInvokeError;
 				}
@@ -1154,7 +1160,6 @@ class TestCopilotApiService implements ICopilotApiService {
 	async countTokens(): Promise<Anthropic.MessageTokensCount> { throw new Error('not used'); }
 	async models(): Promise<CCAModel[]> { return []; }
 	async responses(): Promise<Response> { throw new Error('not used'); }
-	async utilityChatCompletion(_githubToken: string, _request: ICopilotUtilityChatCompletionRequest): Promise<string> { throw new Error('not used'); }
 	async resolveRestrictedTelemetryContext() {
 		if (this.restrictedTelemetryContextError) {
 			throw this.restrictedTelemetryContextError;
@@ -1385,7 +1390,7 @@ type TestPermissionRequest = TestPermissionRequestBase & ({
 	readonly toolTitle: string;
 	readonly readOnly?: boolean;
 	readonly permissionRecommendation?: Extract<PermissionRequest, { kind: 'mcp' }>['permissionRecommendation'];
-} | Extract<PermissionRequest, { kind: 'hook' | 'extension-permission-access' | 'extension-env-access' }>);
+} | Extract<PermissionRequest, { kind: 'hook' | 'extension-launch' | 'extension-env-access' }>);
 
 function toPermissionRequest(request: TestPermissionRequest): PermissionRequest {
 	switch (request.kind) {
@@ -1409,7 +1414,7 @@ function toPermissionRequest(request: TestPermissionRequest): PermissionRequest 
 		case 'mcp':
 			return { readOnly: false, ...request };
 		case 'hook':
-		case 'extension-permission-access':
+		case 'extension-launch':
 		case 'extension-env-access':
 			return request;
 	}
@@ -1499,6 +1504,7 @@ async function createAgentSession(disposables: DisposableStore, options?: {
 	editServices?: { readonly attribution: IAgentEditAttributionService; readonly survival: IEditSurvivalReporterFactory };
 	/** Configure the mock session before {@link CopilotAgentSession.initializeSession} runs. */
 	configureMockSession?: (session: MockCopilotSession) => void;
+	startSessionSync?: () => void;
 	getUserMcpServerNames?: () => Promise<ReadonlySet<string>>;
 	getUserMcpServers?: () => Promise<Awaited<ReturnType<CopilotClient['rpc']['mcp']['config']['list']>>['servers']>;
 	disabledRootMcpServers?: readonly string[];
@@ -1564,6 +1570,8 @@ async function createAgentSession(disposables: DisposableStore, options?: {
 	resolveByokSessionConfig?: () => ICopilotByokSessionConfig;
 	/** The on-device model provider installed on the client, if the user opted in. */
 	localModelProvider?: ILocalModelProvider;
+	/** The provider and model of the registered model source serving the selected model. */
+	modelSources?: CopilotSessionLaunchPlan['modelSources'];
 	sandboxPolicy?: ReturnType<IAgentConfigurationService['getSessionSandboxPolicy']>;
 	/** The sessions and storages whose attachments the chat reads, besides its own session (a moved chat's origin). */
 	attachmentScopes?: readonly string[];
@@ -1657,7 +1665,7 @@ async function createAgentSession(disposables: DisposableStore, options?: {
 	const launchPlanBase = {
 		client: {
 			rpc: {
-				managedSettings: options?.managedSettings ?? createUnmanagedCopilotSettings(), account: new class extends mock<CopilotClient['rpc']['account']>() { }, sandbox: { proxyCa: sandboxCertificateRpc, getHostSupport: options?.getSandboxHostSupport ?? (async () => ({ supported: true, capabilities: [] })) },
+				managedSettings: options?.managedSettings ?? createUnmanagedCopilotSettings(), account: new class extends mock<CopilotClient['rpc']['account']>() { }, sandbox: { proxyCa: sandboxCertificateRpc, getHostSupport: options?.getSandboxHostSupport ?? (async () => ({ supported: true, capabilities: [] })), checkRequirements: async () => { throw new Error('Unexpected checkRequirements'); }, verifyRequirements: async () => { throw new Error('Unexpected verifyRequirements'); } },
 				...(options?.mcpInstallations ? { mcp: { installations: options.mcpInstallations } as unknown as CopilotClient['rpc']['mcp'] } : {}),
 			},
 			createSession: async () => mockSession as unknown as CopilotSession,
@@ -1680,6 +1688,7 @@ async function createAgentSession(disposables: DisposableStore, options?: {
 		disabledRootMcpServers: options?.disabledRootMcpServers,
 		hasScopedEditSurface: options?.hasScopedEditSurface,
 		localModelProvider: options?.localModelProvider,
+		modelSources: options?.modelSources,
 		modelPolicyModels: options?.modelPolicyModels,
 	};
 	const model = options?.modelId ? { id: options.modelId } : undefined;
@@ -1711,7 +1720,7 @@ async function createAgentSession(disposables: DisposableStore, options?: {
 			if (duringLaunch) {
 				await duringLaunch;
 			}
-			return new CopilotSessionWrapper(mockSession as unknown as CopilotSession, options?.canvasRuntimeEnabled ?? true, options?.launchByokConfig ?? {}, imageGenerationEnabled, imageGenerationWatermark, undefined, true, true, options?.sessionTelemetryEnabled ?? true, rootValues[AgentHostMcpSkillsEnabledConfigKey] !== false, logService);
+			return new CopilotSessionWrapper(mockSession as unknown as CopilotSession, options?.canvasRuntimeEnabled ?? true, options?.launchByokConfig ?? {}, imageGenerationEnabled, imageGenerationWatermark, undefined, true, true, options?.sessionTelemetryEnabled ?? true, rootValues[AgentHostMcpSkillsEnabledConfigKey] !== false, rootValues[AgentHostMcpConnectorsEnabledConfigKey] === true, logService);
 		},
 		resolveByokSessionConfig: async () => options?.resolveByokSessionConfig?.() ?? {},
 	};
@@ -2002,6 +2011,7 @@ async function createAgentSession(disposables: DisposableStore, options?: {
 	const session = disposables.add(instantiationService.createInstance(
 		CopilotAgentSession,
 		{
+			startSessionSync: options?.startSessionSync,
 			owner: options?.owner ?? fixedChatOwnerRef(sessionUri),
 			resource: options?.resource,
 			chatChannelUri,
@@ -4169,6 +4179,157 @@ suite('CopilotAgentSession', () => {
 		assert.deepStrictEqual({ providerSyncCalls: mockSession.providerSyncCalls, setModelCalls: mockSession.setModelCalls.map(([model]) => model) }, {
 			providerSyncCalls: [],
 			setModelCalls: ['copilot/auto'],
+		});
+	});
+
+	suite('registered model sources', () => {
+
+		const sourceA = { name: 'modelsource~aaaa', type: 'openai' as const, wireApi: 'completions' as const, baseUrl: 'https://a.example.test/v1', apiKey: 'key-a' };
+		const sourceB = { name: 'modelsource~bbbb', type: 'anthropic' as const, baseUrl: 'https://b.example.test', apiKey: 'key-b' };
+		const modelA = { id: 'm1', provider: sourceA.name, modelId: 'm1' };
+		const modelB = { id: 'm2', provider: sourceB.name, modelId: 'm2' };
+
+		function createSources() {
+			const available = new Set([sourceA.name, sourceB.name]);
+			const modelSources = (selected: string | undefined) => {
+				const [provider, model] = [sourceA, sourceB].map((candidate, index) => [candidate, [modelA, modelB][index]] as const).find(([candidate, row]) => `${candidate.name}/${row.id}` === selected && available.has(candidate.name)) ?? [];
+				return { providers: provider ? [provider] : [], models: model ? [model] : [] };
+			};
+			return { available, modelSources };
+		}
+
+		test('registers only the selected model\'s source, and never runs on another model after it is withdrawn', async () => {
+			const { available, modelSources } = createSources();
+			const { session, mockSession } = await createAgentSession(disposables, {
+				modelId: `${sourceA.name}/m1`,
+				launchByokConfig: { providers: [sourceA], models: [modelA] },
+				modelSources,
+			});
+
+			// Switching withdraws the previous source: a session never holds another source's key.
+			await session.setModel(`${sourceB.name}/m2`);
+			available.delete(sourceB.name);
+			await session.syncByokModels();
+			mockSession.fire('session.model_deselected', { previousModel: `${sourceB.name}/m2`, reason: 'providerWithdrawn' } as unknown as SessionEventPayload<'session.model_deselected'>['data']);
+			const deselected = session.deselectedModel?.id;
+			const unavailable = await session.setModel(`${sourceB.name}/m2`).then(() => undefined, (error: Error) => error.message);
+			available.add(sourceB.name);
+			await session.setModel(`${sourceB.name}/m2`);
+
+			assert.deepStrictEqual({
+				providerSyncCalls: mockSession.providerSyncCalls.map(call => call.providers?.map(provider => provider.name)),
+				setModelCalls: mockSession.setModelCalls.map(([model]) => model),
+				deselected,
+				unavailable: unavailable !== undefined,
+				reselected: session.deselectedModel,
+			}, {
+				providerSyncCalls: [[sourceB.name], [], [sourceB.name]],
+				setModelCalls: [`${sourceB.name}/m2`, `${sourceB.name}/m2`],
+				deselected: `${sourceB.name}/m2`,
+				unavailable: true,
+				reselected: undefined,
+			});
+		});
+
+		test('a session resumed on the placeholder of an unavailable source never switches to it', async () => {
+			const { session, mockSession } = await createAgentSession(disposables, {
+				resume: true,
+				modelId: `${sourceA.name}/m1`,
+				launchByokConfig: getModelSourcePlaceholder(`${sourceA.name}/m1`),
+				modelSources: () => ({ providers: [], models: [] }),
+				// The sync before the switch fails, so the placeholder stays registered.
+				resolveByokSessionConfig: () => { throw new Error('bridge unavailable'); },
+			});
+
+			const deselected = session.deselectedModel?.id;
+			const unavailable = await session.setModel(`${sourceA.name}/m1`).then(() => undefined, (error: Error) => error.message);
+
+			assert.deepStrictEqual({ deselected, unavailable: unavailable !== undefined, setModelCalls: mockSession.setModelCalls }, {
+				deselected: `${sourceA.name}/m1`,
+				unavailable: true,
+				setModelCalls: [],
+			});
+		});
+
+		test('a sync while switching models keeps the provider of the model being switched to', async () => {
+			const { modelSources } = createSources();
+			const { session, mockSession } = await createAgentSession(disposables, {
+				modelId: `${sourceA.name}/m1`,
+				launchByokConfig: { providers: [sourceA], models: [modelA] },
+				modelSources,
+			});
+			const gate = new DeferredPromise<void>();
+			mockSession.modelGate = gate.p;
+
+			const switched = session.setModel(`${sourceB.name}/m2`);
+			await timeout(0);
+			// A registry change syncs live sessions while the runtime is still switching.
+			const concurrentSync = session.syncByokModels();
+			gate.complete();
+			await switched;
+			await concurrentSync;
+
+			assert.deepStrictEqual(mockSession.providerSyncCalls.map(call => call.providers?.map(provider => provider.name)), [[sourceB.name]]);
+		});
+
+		test('a Responses model omits reasoning summaries, and leaving it restores the default', async () => {
+			const sourceR = { name: 'modelsource~rrrr', type: 'openai' as const, wireApi: 'responses' as const, baseUrl: 'https://r.example.test/v1', apiKey: 'key-r' };
+			const modelR = { id: 'm3', provider: sourceR.name, modelId: 'm3' };
+			const { session, mockSession } = await createAgentSession(disposables, {
+				modelId: `${sourceA.name}/m1`,
+				launchByokConfig: { providers: [sourceA], models: [modelA] },
+				modelSources: selected => selected === `${sourceR.name}/m3` ? { providers: [sourceR], models: [modelR] } : selected === `${sourceA.name}/m1` ? { providers: [sourceA], models: [modelA] } : { providers: [], models: [] },
+			});
+
+			await session.setModel(`${sourceR.name}/m3`);
+			await session.setModel(`${sourceA.name}/m1`);
+			await session.setModel('gpt-5.4');
+
+			assert.deepStrictEqual(mockSession.setModelCalls.map(([model, options]) => [model, options?.reasoningSummary]), [
+				[`${sourceR.name}/m3`, 'none'],
+				[`${sourceA.name}/m1`, 'detailed'],
+				['gpt-5.4', undefined],
+			]);
+		});
+
+		test('a source that is going away keeps serving the running turn, and is withdrawn once it ends', async () => {
+			let draining = false;
+			const { session, mockSession } = await createAgentSession(disposables, {
+				modelId: `${sourceA.name}/m1`,
+				launchByokConfig: { providers: [sourceA], models: [modelA] },
+				modelSources: (selected, hasActiveTurn) => selected === `${sourceA.name}/m1` && (!draining || hasActiveTurn) ? { providers: [sourceA], models: [modelA] } : { providers: [], models: [] },
+			});
+
+			session.resetTurnState('turn-1');
+			draining = true;
+			await session.syncByokModels();
+			const whileRunning = mockSession.providerSyncCalls.length;
+			session.discardActiveTurn();
+			await session.syncByokModels();
+
+			assert.deepStrictEqual({ whileRunning, afterTurn: mockSession.providerSyncCalls.map(call => call.providers?.map(provider => provider.name)) }, {
+				whileRunning: 0,
+				afterTurn: [[]],
+			});
+		});
+
+		test('reports a rejected key to its model source instead of asking for GitHub sign-in', async () => {
+			const { modelSources } = createSources();
+			const { session, mockSession } = await createAgentSession(disposables, {
+				modelId: `${sourceA.name}/m1`,
+				launchByokConfig: { providers: [sourceA], models: [modelA] },
+				modelSources,
+			});
+			const rejected: string[] = [];
+			let gitHubSignIns = 0;
+			disposables.add(session.onDidRejectModelSourceCredential(({ model }) => rejected.push(model)));
+			disposables.add(session.onDidRequireAuth(() => gitHubSignIns++));
+
+			mockSession.fire('session.error', { errorType: 'authentication', statusCode: 401, message: 'Unauthorized' } as SessionEventPayload<'session.error'>['data']);
+			// A Copilot API response carries Copilot's request IDs.
+			mockSession.fire('session.error', { errorType: 'authentication', statusCode: 401, message: 'Unauthorized', serviceRequestId: 'copilot-request' } as SessionEventPayload<'session.error'>['data']);
+
+			assert.deepStrictEqual({ rejected, gitHubSignIns }, { rejected: [`${sourceA.name}/m1`], gitHubSignIns: 1 });
 		});
 	});
 
@@ -6420,7 +6581,7 @@ suite('CopilotAgentSession', () => {
 					};
 				},
 			});
-			void replacement.runtime.handlePermissionRequest({ kind: 'extension-permission-access', extensionName: 'user:pr-health', capabilities: ['register hooks'] }).then(result => otherAnswer.complete(result));
+			void replacement.runtime.handlePermissionRequest({ kind: 'extension-launch', extensionName: 'user:pr-health' }).then(result => otherAnswer.complete(result));
 			const resource = handoff.projections[0].resource.toString();
 			assert.strictEqual(replacement.session.adoptCanvasHandoff(handoff), true);
 			const request = { canvasId: preview.canvasId, extensionId: preview.extensionId, instanceId: preview.instanceId };
@@ -6502,7 +6663,7 @@ suite('CopilotAgentSession', () => {
 						};
 					},
 				});
-				void replacement.runtime.handlePermissionRequest({ kind: 'extension-permission-access', extensionName: 'user:pr-health', capabilities: ['register hooks'] }).then(result => otherAnswer.complete(result));
+				void replacement.runtime.handlePermissionRequest({ kind: 'extension-launch', extensionName: 'user:pr-health' }).then(result => otherAnswer.complete(result));
 				assert.strictEqual(replacement.session.adoptCanvasHandoff(handoff), true);
 				await timeout(0);
 				const request = { canvasId: preview.canvasId, extensionId: preview.extensionId, instanceId: preview.instanceId };
@@ -6541,7 +6702,7 @@ suite('CopilotAgentSession', () => {
 						};
 					},
 				});
-				void replacement.runtime.handlePermissionRequest({ kind: 'extension-permission-access', extensionName: 'user:pr-health', capabilities: ['register hooks'] }).then(result => otherAnswer.complete(result));
+				void replacement.runtime.handlePermissionRequest({ kind: 'extension-launch', extensionName: 'user:pr-health' }).then(result => otherAnswer.complete(result));
 				assert.strictEqual(replacement.session.adoptCanvasHandoff(handoff), true);
 				const request = { canvasId: preview.canvasId, extensionId: preview.extensionId, instanceId: preview.instanceId };
 				const asked = await replacement.session.openCanvas(request);
@@ -7324,7 +7485,7 @@ suite('CopilotAgentSession', () => {
 
 	suite('CopilotSessionWrapper', () => {
 		function createWrapper(mockSession: MockCopilotSession, logService: ILogService = new NullLogService()): CopilotSessionWrapper {
-			return disposables.add(new CopilotSessionWrapper(mockSession as unknown as CopilotSession, true, {}, false, false, undefined, true, true, true, false, logService));
+			return disposables.add(new CopilotSessionWrapper(mockSession as unknown as CopilotSession, true, {}, false, false, undefined, true, true, true, false, false, logService));
 		}
 
 		function lifecycleMessages(entries: CapturingLogService['infos']): string[] {
@@ -11482,13 +11643,16 @@ suite('CopilotAgentSession', () => {
 		test('canonical built-in /fleet starts via rpc.fleet.start, keeps the turn open, and completes once on idle', async () => {
 			const database = new TestSessionDatabase();
 			await database.setMetadata(COPILOT_DEFERRED_SDK_EXECUTION_METADATA_KEY, JSON.stringify({ sdkSessionId: 'test-session-1', startTime: 1, modifiedTime: 1 }));
-			const { session, mockSession, signals } = await createAgentSession(disposables, { sessionDatabase: database });
+			const starts: string[] = [];
+			const { session, mockSession, signals } = await createAgentSession(disposables, { sessionDatabase: database, startSessionSync: () => { starts.push('sync'); } });
 			mockSession.commandListResult = { commands: [fleetCommand()] };
+			mockSession.onFleetStart = () => { starts.push('fleet'); };
 
 			await session.send('/fleet the full analysis', undefined, 'turn-fleet', 'interactive');
 
 			assert.deepStrictEqual({
 				marker: await database.getMetadata(COPILOT_DEFERRED_SDK_EXECUTION_METADATA_KEY),
+				starts,
 				fleetStartCalls: mockSession.fleetStartCalls,
 				commandInvokeCalls: mockSession.commandInvokeCalls,
 				sendRequests: mockSession.sendRequests,
@@ -11497,6 +11661,7 @@ suite('CopilotAgentSession', () => {
 				diagnostics: session.getTurnDiagnosticSnapshot('turn-fleet'),
 			}, {
 				marker: undefined,
+				starts: ['sync', 'fleet'],
 				fleetStartCalls: [{ prompt: 'the full analysis' }],
 				commandInvokeCalls: [],
 				sendRequests: [],
@@ -14516,7 +14681,7 @@ suite('CopilotAgentSession', () => {
 
 	suite('permission handling', () => {
 
-		test('attributes manual approval, rejection and host-policy responses without changing their results', async () => {
+		test('attributes manual approval, rejection and host-policy responses, and does not say the user made a host-policy rejection', async () => {
 			const { session, runtime, waitForSignal } = await createAgentSession(disposables);
 			const results = [];
 			for (const source of ['human_response', 'host_policy', undefined] as const) {
@@ -14534,7 +14699,7 @@ suite('CopilotAgentSession', () => {
 				{ kind: 'attributed', result: { kind: 'approve-once' }, decisionContext: { source: 'human_response', surface: 'sdk', outcome: 'prompted_user', responseCapability: 'interactive' } },
 				{ kind: 'attributed', result: { kind: 'reject', feedback: 'The user denied permission.' }, decisionContext: { source: 'human_response', surface: 'sdk', outcome: 'prompted_user', responseCapability: 'interactive' } },
 				{ kind: 'attributed', result: { kind: 'approve-once' }, decisionContext: { source: 'host_policy', surface: 'sdk', outcome: 'auto_approved' } },
-				{ kind: 'attributed', result: { kind: 'reject', feedback: 'The user denied permission.' }, decisionContext: { source: 'host_policy', surface: 'sdk', outcome: 'autopilot_denied' } },
+				{ kind: 'attributed', result: { kind: 'reject', feedback: 'This request was denied automatically. The user did not answer a permission prompt for it.' }, decisionContext: { source: 'host_policy', surface: 'sdk', outcome: 'autopilot_denied' } },
 				{ kind: 'approve-once' },
 				{ kind: 'reject', feedback: 'The user denied permission.' },
 			]);
@@ -14665,6 +14830,25 @@ suite('CopilotAgentSession', () => {
 				resolvedWorkingDirectory: '/real/workspace',
 			} satisfies Extract<PermissionRequest, { kind: 'shell' }>;
 		}
+
+		test('only forwards the runtime read-only classification for native shell requests', async () => {
+			const { session, runtime, waitForSignal } = await createAgentSession(disposables);
+			const requests: Extract<PermissionRequest, { kind: 'shell' | 'mcp' }>[] = [
+				{ ...createShellPermissionRequest('runtime-read-only'), readOnly: true },
+				createShellPermissionRequest('command-segment-only'),
+				{ kind: 'mcp', toolCallId: 'mcp-read-only', serverName: 'test', toolName: 'test', toolTitle: 'Test', readOnly: true },
+			];
+			const classifications = [];
+			for (const request of requests) {
+				const pending = runtime.handlePermissionRequest(request);
+				const signal = await waitForSignal(s => s.kind === 'pending_confirmation' && s.state.toolCallId === request.toolCallId);
+				assert.ok(signal.kind === 'pending_confirmation');
+				classifications.push(signal.shellReadOnly);
+				session.respondToPermissionRequest(signal.state.toolCallId, false);
+				await pending;
+			}
+			assert.deepStrictEqual(classifications, [true, undefined, undefined]);
+		});
 
 		test('auto-approves reads within applied plugin directories', async () => {
 			const pluginDir = URI.file('/plugins/active');
@@ -21919,10 +22103,10 @@ Use the attached image as context.
 		});
 
 		suite('extension permission consent', () => {
-			const request: Extract<PermissionRequest, { kind: 'extension-permission-access' }> = {
-				kind: 'extension-permission-access', extensionName: 'plugin:grove-agent-monitor:grove-agent-monitor', capabilities: ['register hooks'],
+			const request: Extract<PermissionRequest, { kind: 'extension-launch' }> = {
+				kind: 'extension-launch', extensionName: 'plugin:grove-agent-monitor:grove-agent-monitor',
 			};
-			const identity = 'plugin:grove-agent-monitor:grove-agent-monitor (register hooks)';
+			const identity = request.extensionName;
 
 			function consentReady(signals: AgentSignal[]): ChatToolCallReadyAction {
 				const ready = getActions(signals).findLast((action): action is ChatToolCallReadyAction => action.type === ActionType.ChatToolCallReady);
@@ -21958,7 +22142,7 @@ Use the attached image as context.
 						chatToolCallStart('turn-consent', '<consent-id>', 'extension_permission_consent', 'Extensions'),
 						{
 							type: ActionType.ChatToolCallReady, turnId: 'turn-consent', toolCallId: '<consent-id>',
-							invocationMessage: `Extension 'grove-agent-monitor' (plugin:grove-agent-monitor:grove-agent-monitor) wants to load with these permissions: register hooks.`,
+							invocationMessage: `Extension 'grove-agent-monitor' (plugin:grove-agent-monitor:grove-agent-monitor) wants to start. Its code runs with access to this session.`,
 							confirmationTitle: 'Allow Extension grove-agent-monitor?',
 							options: [
 								{ id: 'allow-once', label: 'Allow Once', kind: 'approve' },
@@ -21972,6 +22156,60 @@ Use the attached image as context.
 					completed: { type: ActionType.ChatToolCallComplete, turnId: 'turn-consent', toolCallId: '<consent-id>', result: { success: true, pastTenseMessage: 'Allowed extension grove-agent-monitor' } },
 					rootConfigUpdates: [{ [AgentHostExtensionPermissionApprovalsConfigKey]: { [identity]: 'allow' } }],
 					nextAnswer: { kind: 'approve-once' }, nextActions: [],
+				});
+			});
+
+			test('shows a queued request in the turn of a runtime command, which the runtime lists and runs only once the extension started', async () => {
+				const { session, runtime, mockSession, waitForSignal } = await createAgentSession(disposables);
+				mockSession.commandListResult = { commands: [{ name: 'env', kind: 'builtin', description: 'Show loaded environment details', allowDuringAgentExecution: true }] };
+				const response = runtime.handlePermissionRequest(request);
+				mockSession.commandHold = response;
+				const ready = waitForSignal(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatToolCallReady);
+				const sent = session.send('/env', undefined, 'turn-env');
+				const shown = await ready;
+				assert.ok(shown.kind === 'action' && shown.action.type === ActionType.ChatToolCallReady);
+				session.respondToPermissionRequest(shown.action.toolCallId, true, { selectedOptionId: 'allow-once' });
+				await sent;
+				assert.deepStrictEqual({ turnId: shown.action.turnId, answer: await response, invoked: mockSession.commandInvokeCalls }, { turnId: 'turn-env', answer: { kind: 'approve-once' }, invoked: [{ name: 'env' }] });
+			});
+
+			test('asks once when the runtime repeats a request that still waits for an answer', async () => {
+				const { session, runtime, signals } = await createAgentSession(disposables);
+				const first = runtime.handlePermissionRequest(request);
+				const repeated = runtime.handlePermissionRequest(request);
+				await session.send('Hello', undefined, 'turn-consent');
+				const shown = getActions(signals).filter(action => action.type === ActionType.ChatToolCallReady);
+				session.respondToPermissionRequest(shown[0].toolCallId, true, { selectedOptionId: 'allow-once' });
+				assert.deepStrictEqual({ shown: shown.length, first: await first, repeated: await repeated }, { shown: 1, first: { kind: 'approve-once' }, repeated: { kind: 'approve-once' } });
+			});
+
+			test('declines a waiting request when the session is destroyed, which the runtime can wait for before it disconnects', async () => {
+				const { session, runtime, mockSession } = await createAgentSession(disposables);
+				const response = runtime.handlePermissionRequest(request);
+				mockSession.disconnectGate = response.then(() => undefined);
+				await session.destroySession();
+				assert.deepStrictEqual({ answer: await response, later: await runtime.handlePermissionRequest(request), disconnectCalls: mockSession.disconnectCalls }, { answer: { kind: 'reject' }, later: { kind: 'reject' }, disconnectCalls: 1 });
+			});
+
+			test('asks in a runtime command turn after Allow All was turned off while the chat was idle', async () => {
+				const { session, runtime, mockSession, waitForSignal, setConfigValue, fireSessionConfigChange } = await createAgentSession(disposables, { configValues: { [SessionConfigKey.AutoApprove]: 'autoApprove' } });
+				await session.send('Hello', undefined, 'turn-allow-all');
+				mockSession.fire('session.idle', {});
+				await waitForSignal(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatTurnComplete);
+				// Only a turn that sends a message applies the new mode, so the runtime still runs with Allow All.
+				setConfigValue(SessionConfigKey.AutoApprove, 'default');
+				fireSessionConfigChange({ [SessionConfigKey.AutoApprove]: 'default' });
+				mockSession.commandListResult = { commands: [{ name: 'env', kind: 'builtin', description: 'Show loaded environment details', allowDuringAgentExecution: true }] };
+				const response = runtime.handlePermissionRequest(request);
+				mockSession.commandHold = response;
+				const ready = waitForSignal(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatToolCallReady);
+				const sent = session.send('/env', undefined, 'turn-env');
+				const shown = await ready;
+				assert.ok(shown.kind === 'action' && shown.action.type === ActionType.ChatToolCallReady);
+				session.respondToPermissionRequest(shown.action.toolCallId, false, { selectedOptionId: 'not-now' });
+				await sent;
+				assert.deepStrictEqual({ appliedModes: mockSession.permissionModeSetCalls, asked: shown.action.confirmationTitle, answer: await response }, {
+					appliedModes: ['allow-all'], asked: 'Allow Extension grove-agent-monitor?', answer: { kind: 'reject' },
 				});
 			});
 
@@ -22006,17 +22244,17 @@ Use the attached image as context.
 				});
 			});
 
-			test('capability widening prompts again and Never persists a sorted identity', async () => {
-				const { session, runtime, signals, rootConfigUpdates } = await createAgentSession(disposables, { rootValues: { [AgentHostExtensionPermissionApprovalsConfigKey]: { [identity]: 'allow' } } });
+			test('a decision stored for requested capabilities asks again and Never persists the extension identity', async () => {
+				const capabilityIdentity = `${identity} (register hooks)`;
+				const { session, runtime, signals, rootConfigUpdates } = await createAgentSession(disposables, { rootValues: { [AgentHostExtensionPermissionApprovalsConfigKey]: { [capabilityIdentity]: 'allow' } } });
 				await session.send('Hello', undefined, 'turn-consent');
-				const widerRequest = { ...request, capabilities: ['register hooks', 'read environment'] };
-				const response = runtime.handlePermissionRequest(widerRequest);
+				const response = runtime.handlePermissionRequest({ ...request, capabilities: ['register hooks'] });
 				session.respondToPermissionRequest(consentReady(signals).toolCallId, false, { selectedOptionId: 'deny-extension-always' });
 				const answer = await response;
 				signals.length = 0;
-				assert.deepStrictEqual({ answer, reordered: await runtime.handlePermissionRequest({ ...widerRequest, capabilities: [...widerRequest.capabilities].reverse() }), actions: getActions(signals), rootConfigUpdates }, {
-					answer: { kind: 'reject' }, reordered: { kind: 'reject' }, actions: [],
-					rootConfigUpdates: [{ [AgentHostExtensionPermissionApprovalsConfigKey]: { [identity]: 'allow', 'plugin:grove-agent-monitor:grove-agent-monitor (read environment, register hooks)': 'deny' } }],
+				assert.deepStrictEqual({ answer, repeated: await runtime.handlePermissionRequest(request), actions: getActions(signals), rootConfigUpdates }, {
+					answer: { kind: 'reject' }, repeated: { kind: 'reject' }, actions: [],
+					rootConfigUpdates: [{ [AgentHostExtensionPermissionApprovalsConfigKey]: { [capabilityIdentity]: 'allow', [identity]: 'deny' } }],
 				});
 			});
 
@@ -24284,6 +24522,88 @@ Use the attached image as context.
 			});
 		});
 
+		test('failed output cleanup releases its database reference and lets disconnect finish', async () => {
+			const storing = new DeferredPromise<void>();
+			const releaseStore = new DeferredPromise<void>();
+			const deleting = new DeferredPromise<void>();
+			const releaseDelete = new DeferredPromise<void>();
+			const database = new class extends TestSessionDatabase {
+				override async storeTerminalOutput(...args: Parameters<ISessionDatabase['storeTerminalOutput']>): Promise<void> {
+					storing.complete();
+					await releaseStore.p;
+					await super.storeTerminalOutput(...args);
+				}
+				override async deleteTerminalOutput(): Promise<void> {
+					deleting.complete();
+					await releaseDelete.p;
+					throw new Error('Cannot delete output');
+				}
+			}();
+			await database.createTurn('cleanup-turn');
+			let openReferences = 0;
+			const dataService = createSessionDataService(database);
+			const warnings: string[] = [];
+			const { session, mockSession, signals, terminalManager } = await createAgentSession(disposables, {
+				sessionDataService: {
+					...dataService,
+					openDatabase: resource => {
+						const reference = dataService.openDatabase(resource);
+						openReferences++;
+						return Object.assign(toDisposable(() => {
+							openReferences--;
+							reference.dispose();
+						}), { object: reference.object });
+					},
+				},
+				logService: new class extends NullLogService {
+					override warn(message: string): void {
+						warnings.push(message);
+					}
+				}(),
+				fileContents: { [URI.file('/cleanup-output.txt').toString()]: 'retained output' },
+			});
+			const baselineReferences = openReferences;
+			let disconnecting: Promise<void> | undefined;
+			try {
+				session.resetTurnState('cleanup-turn');
+				mockSession.fire('tool.execution_start', { toolCallId: 'cleanup-failure', toolName: 'bash', arguments: { command: 'build' } });
+				mockSession.fire('tool.execution_complete', {
+					toolCallId: 'cleanup-failure', success: true,
+					result: { content: 'Saved output', contents: [{ type: 'shell_exit', shellId: '0', exitCode: 0, outputFilePath: '/cleanup-output.txt' }] },
+				});
+				await storing.p;
+				await session.abort();
+				releaseStore.complete();
+				await deleting.p;
+				disconnecting = session.destroySession();
+				await timeout(0);
+				const duringCleanup = { references: openReferences - baselineReferences, disconnects: mockSession.disconnectCalls };
+				releaseDelete.complete();
+				await disconnecting;
+				assert.deepStrictEqual({
+					duringCleanup,
+					references: openReferences - baselineReferences,
+					disconnects: mockSession.disconnectCalls,
+					completions: getActions(signals).filter(action => action.type === ActionType.ChatToolCallComplete),
+					disposed: terminalManager.disposedTerminals,
+					warnings: warnings.filter(message => message.includes('Failed to clean up unpublished shell output')),
+					retainedBytes: await database.getTerminalOutputSize('cleanup-failure'),
+				}, {
+					duringCleanup: { references: 1, disconnects: 0 },
+					references: 0,
+					disconnects: 1,
+					completions: [],
+					disposed: [defaultNonPtyShellTerminalUri('cleanup-failure')],
+					warnings: ['[Copilot:test-session-1] Failed to clean up unpublished shell output for cleanup-failure'],
+					retainedBytes: VSBuffer.fromString('retained output').byteLength,
+				});
+			} finally {
+				releaseStore.complete();
+				releaseDelete.complete();
+				await (disconnecting ?? session.destroySession());
+			}
+		});
+
 		test('a failed artifact capture preserves completion fallback and retires the channel without a resource reference', async () => {
 			const database = new TestSessionDatabase();
 			const { session, mockSession, signals, terminalManager, waitForSignal } = await createAgentSession(disposables, {
@@ -25488,6 +25808,81 @@ Use the attached image as context.
 					return [];
 				});
 			}
+
+			test('abort discards a queued terminal completion after its output is stored', async () => {
+				const firstWrite = new DeferredPromise<void>();
+				const releaseFirst = new DeferredPromise<void>();
+				const outputStored = new DeferredPromise<void>();
+				const database = new class extends TestSessionDatabase {
+					override async storeToolResultResources(...args: Parameters<ISessionDatabase['storeToolResultResources']>): Promise<void> {
+						firstWrite.complete();
+						await releaseFirst.p;
+						await super.storeToolResultResources(...args);
+					}
+					override async storeTerminalOutput(...args: Parameters<ISessionDatabase['storeTerminalOutput']>): Promise<void> {
+						await super.storeTerminalOutput(...args);
+						outputStored.complete();
+					}
+				}();
+				await database.createTurn('parent');
+				const { session, mockSession, signals, terminalManager } = await createAgentSession(disposables, {
+					sessionDatabase: database,
+					fileContents: { [URI.file('/queued-output.txt').toString()]: 'complete output' },
+				});
+				try {
+					session.resetTurnState('parent');
+					const child = { agentId: 'worker' };
+					mockSession.fire('subagent.started', { toolCallId: 'task', agentName: 'explore', agentDisplayName: 'Explore', agentDescription: 'Explore tests' }, child);
+					const start = signals.length;
+					mockSession.fire('tool.execution_start', { toolCallId: 'first', toolName: 'get-resource', mcpServerName: 'everything' }, child);
+					mockSession.fire('tool.execution_complete', {
+						toolCallId: 'first', success: true,
+						result: { content: 'Document', contents: [{ type: 'resource', resource: { uri: 'demo:/document', text: 'Document' } }] },
+					}, child);
+					await firstWrite.p;
+					mockSession.fire('tool.execution_start', { toolCallId: 'second', toolName: 'bash', arguments: { command: 'build' } }, child);
+					mockSession.fire('tool.execution_complete', {
+						toolCallId: 'second', success: true,
+						result: { content: 'Saved output', contents: [{ type: 'shell_exit', shellId: '0', exitCode: 0, outputFilePath: '/queued-output.txt' }] },
+					}, child);
+					await outputStored.p;
+					await timeout(0);
+					const stored = await database.readTerminalOutput('second');
+					const beforeAbort = {
+						stored: stored && VSBuffer.wrap(stored).toString(),
+						forwarded: childTimeline(signals.slice(start)),
+						finalized: [...terminalManager.outputTerminalsFinalized],
+						disposed: [...terminalManager.disposedTerminals],
+					};
+					await session.abort();
+					mockSession.fire('session.idle', { aborted: true });
+					session.resetTurnState('replacement');
+					mockSession.fire('assistant.turn_start', { turnId: 'replacement-sdk-turn' });
+					mockSession.fire('user.message', { content: 'New follow-up', source: 'agent-parent' }, child);
+					mockSession.fire('assistant.message', { messageId: 'fresh', content: 'Fresh response' }, child);
+					releaseFirst.complete();
+					await session.destroySession();
+					assert.deepStrictEqual({
+						beforeAbort,
+						forwarded: childTimeline(signals.slice(start)),
+						stored: await database.readTerminalOutput('second'),
+						disposed: terminalManager.disposedTerminals,
+					}, {
+						beforeAbort: {
+							stored: 'complete output',
+							forwarded: [],
+							finalized: [{ uri: defaultNonPtyShellTerminalUri('second'), exitCode: 0 }],
+							disposed: [],
+						},
+						forwarded: ['message:New follow-up', 'Fresh response'],
+						stored: undefined,
+						disposed: [defaultNonPtyShellTerminalUri('second')],
+					});
+				} finally {
+					releaseFirst.complete();
+					await session.destroySession();
+				}
+			});
 
 			for (const kind of ['shell', 'mcp'] as const) {
 				for (const fail of [false, true]) {
@@ -27286,6 +27681,98 @@ Use the attached image as context.
 				{ type: ActionType.ChatToolCallComplete, steeringTurn: true },
 				{ type: ActionType.ChatTurnComplete, steeringTurn: true },
 			]);
+		});
+
+		test('steering preserves the original storage turn while publishing persisted terminal output to its successor', async () => {
+			const storing = new DeferredPromise<void>();
+			const releaseStore = new DeferredPromise<void>();
+			const writes: { turnId: string; toolCallId: string }[] = [];
+			const database = new class extends TestSessionDatabase {
+				override async storeTerminalOutput(turnId: string, toolCallId: string, output: Uint8Array): Promise<void> {
+					writes.push({ turnId, toolCallId });
+					storing.complete();
+					await releaseStore.p;
+					await super.storeTerminalOutput(turnId, toolCallId, output);
+				}
+			}();
+			await database.createTurn('turn-original');
+			const storage = URI.parse('copilot:/terminal-completion-storage');
+			const openedResources: string[] = [];
+			const dataService = createSessionDataService(database);
+			const { session, mockSession, signals, waitForSignal } = await createAgentSession(disposables, {
+				resource: storage,
+				sessionDataService: {
+					...dataService,
+					openDatabase: resource => {
+						openedResources.push(resource.toString());
+						return dataService.openDatabase(resource);
+					},
+				},
+				fileContents: { [URI.file('/steered-output.txt').toString()]: 'complete output' },
+			});
+			try {
+				openedResources.length = 0;
+				session.resetTurnState('turn-original');
+				mockSession.fire('user.message', { content: 'run the build', interactionId: 'interaction-root', turnId: fusionTestData.resolved.turnId });
+				mockSession.fire('session.fusion_route_started', fusionTestData.routeStarted);
+				mockSession.fire('session.fusion_resolved', fusionTestData.resolved);
+				mockSession.fire('assistant.fusion_phase_started', fusionMainPassTestData.started);
+				const fusion = { fusionId: fusionTestData.resolved.fusionId, phaseId: fusionMainPassTestData.started.phaseId, syntheticModel: 'hydrafusion', policy: 'max', pattern: 'cascade' };
+				mockSession.fire('tool.execution_start', { toolCallId: 'persisting-output', toolName: 'bash', arguments: { command: 'build' }, fusion }, { ephemeral: true });
+				mockSession.fire('tool.execution_complete', {
+					toolCallId: 'persisting-output', success: true, fusion,
+					result: { content: 'Saved output', contents: [{ type: 'shell_exit', shellId: '0', exitCode: 0, outputFilePath: '/steered-output.txt' }] },
+				}, { ephemeral: true });
+				await storing.p;
+				await session.sendSteering({ id: 'steer-output', message: { text: 'use the other branch', origin: { kind: MessageKind.User } } });
+				const beforeSteering = signals.length;
+				mockSession.fire('user.message', { content: 'use the other branch', interactionId: 'interaction-steer', turnId: fusionTestData.resolved.turnId });
+				const successor = session.currentTurnId;
+				mockSession.fire('tool.execution_start', { toolCallId: 'persisting-output', toolName: 'bash', arguments: { command: 'build' }, fusion: { ...fusion, commitId: 'commit-1' } });
+				mockSession.fire('tool.execution_complete', { toolCallId: 'persisting-output', success: true, result: { content: 'build finished' }, fusion: { ...fusion, commitId: 'commit-1' } });
+				mockSession.fire('session.idle', {});
+				await timeout(0);
+				const pending = {
+					successorStarted: successor !== undefined && successor !== 'turn-original',
+					activeTurn: session.currentTurnId,
+					completions: getActions(signals.slice(beforeSteering)).flatMap(action => action.type === ActionType.ChatToolCallComplete || action.type === ActionType.ChatTurnComplete
+						? [{ type: action.type, turnId: action.turnId }]
+						: []),
+				};
+				releaseStore.complete();
+				await waitForSignal(signal => signal.kind === 'action' && signal.action.type === ActionType.ChatTurnComplete && signal.action.turnId === successor);
+				await session.destroySession();
+				const output = await database.readTerminalOutput('persisting-output');
+				assert.deepStrictEqual({
+					pending,
+					storage: [...new Set(openedResources)],
+					writes,
+					output: output && VSBuffer.wrap(output).toString(),
+					actions: getActions(signals.slice(beforeSteering)).flatMap(action =>
+						action.type === ActionType.ChatTurnComplete || ((action.type === ActionType.ChatToolCallStart || action.type === ActionType.ChatToolCallReady || action.type === ActionType.ChatToolCallComplete) && action.toolCallId === 'persisting-output')
+							? [{ type: action.type, turnId: action.turnId }]
+							: []),
+				}, {
+					pending: {
+						successorStarted: true,
+						activeTurn: successor,
+						completions: [{ type: ActionType.ChatTurnComplete, turnId: 'turn-original' }],
+					},
+					storage: [storage.toString()],
+					writes: [{ turnId: 'turn-original', toolCallId: 'persisting-output' }],
+					output: 'complete output',
+					actions: [
+						{ type: ActionType.ChatTurnComplete, turnId: 'turn-original' },
+						{ type: ActionType.ChatToolCallStart, turnId: successor },
+						{ type: ActionType.ChatToolCallReady, turnId: successor },
+						{ type: ActionType.ChatToolCallComplete, turnId: successor },
+						{ type: ActionType.ChatTurnComplete, turnId: successor },
+					],
+				});
+			} finally {
+				releaseStore.complete();
+				await session.destroySession();
+			}
 		});
 
 		test('steering right after a persisted Fusion completion publishes does not replay the completed tool', async () => {
@@ -32799,6 +33286,18 @@ Use the attached image as context.
 			});
 		});
 
+		test('connector tools stay deferred and skip runtime permission, so the client card reports the outcome', async () => {
+			const names = [CopilotConnectorToolName.List, CopilotConnectorToolName.Suggest];
+			const { runtime } = await createAgentSession(disposables, {
+				clientSnapshot: { ...snapshot, tools: names.map(name => ({ name })) },
+			});
+
+			assert.deepStrictEqual(
+				runtime.createClientSdkTools(true).map(({ name, defer, skipPermission }) => ({ name, defer, skipPermission })),
+				names.map(name => ({ name, defer: 'auto', skipPermission: true })),
+			);
+		});
+
 		test('remote session tools defer behind tool search with eager fallback', async () => {
 			const names = ['list_agent_hosts', 'create_remote_session', 'send_remote_message', 'get_remote_session'];
 			const { runtime } = await createAgentSession(disposables, {
@@ -33204,7 +33703,7 @@ Use the attached image as context.
 			return created;
 		}
 
-		async function createMcpRoutingSession(connected = false, routingEnabled = true, serverEnabled = true, telemetryService?: ITelemetryService, serverName = 'docs') {
+		async function createMcpRoutingSession(connected = false, routingEnabled?: boolean, serverEnabled = true, telemetryService?: ITelemetryService, serverName = 'docs') {
 			const configuration = {
 				type: McpServerType.REMOTE,
 				url: 'https://docs.example.com/mcp',
@@ -33241,7 +33740,7 @@ Use the attached image as context.
 					}),
 				}),
 				rootValues: {
-					...(routingEnabled ? { [AgentHostMcpToolRoutingEnabledConfigKey]: true } : {}),
+					...(routingEnabled === undefined ? {} : { [AgentHostMcpToolRoutingEnabledConfigKey]: routingEnabled }),
 				},
 				configureMockSession: mock => {
 					mock.mcpListResult = { servers: [{ name: serverName, status: connected ? serverEnabled ? 'connected' : 'disabled' : 'stopped' }] };
@@ -33329,7 +33828,7 @@ Use the attached image as context.
 			});
 		});
 
-		test('cached MCP tools add a routing proxy that performs live discovery without executing cached tools', async () => {
+		test('cached MCP tools add a routing proxy by default that performs live discovery without executing cached tools', async () => {
 			const { session, runtime, mockSession, signals, storageService, configuration } = await createMcpRoutingSession();
 			const cache = new CopilotMcpToolRoutingCache(storageService, new NullLogService());
 			cache.store({ serverName: 'docs', configuration }, [{ name: 'stale_search', description: 'Search old documentation' }]);
@@ -34100,6 +34599,33 @@ Use the attached image as context.
 			});
 		});
 
+		test('MCP routing pauses a tool call for a Connector whose connection must be restored and retries after it is reconnected', async () => {
+			const { session, mockSession, waitForSignal } = await createConnectorRoutingSession();
+			const [, proxy] = mockSession.setToolsCalls.at(-1)!;
+			const server = { name: 'connector-workiq', source: 'managed', url: 'https://connectors.example.com/workiq/mcp' } as const;
+			mockSession.connectorStatus = { ...mockSession.connectorStatus, authorizationRequirement: undefined };
+			mockSession.mcpListResult = { servers: [{ ...server, status: 'failed', error: 'JSON-RPC error: 1001: Connector connection requires reauthorization({"com.github/copilot-connector-errors":{"action":"reconnect","reason":"connection_broken","retryable":false}})' }] };
+			session.markConnectorConfigurationChanged();
+			await session.refreshConnectors();
+			const broken = session.topLevelMcpCustomizations().map(customization => customization.state.kind);
+
+			session.resetTurnState('connector-reconnect');
+			mockSession.fire('tool.execution_start', { toolCallId: 'reconnect-workiq', toolName: proxy.name, arguments: {} });
+			const activation = invokeClientToolHandler(proxy, 'reconnect-workiq');
+			await waitForSignal(signal => isAction(signal, ActionType.ChatToolCallAuthRequired));
+			session.markConnectorConfigurationChanged('workiqmcp');
+			const paused = (await activation).resultType;
+			mockSession.fire('tool.execution_complete', { toolCallId: 'reconnect-workiq', success: false });
+			mockSession.fire('session.idle', {});
+			mockSession.mcpListResult = { servers: [{ ...server, status: 'connected', toolsLoaded: true }] };
+			await session.refreshConnectors();
+			session.resetTurnState('connector-retry');
+
+			assert.deepStrictEqual({ broken, paused, retried: (await invokeClientToolHandler(proxy, 'retry-workiq')).resultType }, {
+				broken: [McpServerStatus.AuthRequired], paused: 'failure', retried: 'success',
+			});
+		});
+
 		test('MCP routing removes Connector proxies on catalog refresh and rejects stale activation', async () => {
 			const { session, mockSession, signals } = await createConnectorRoutingSession();
 			const [, proxy] = mockSession.setToolsCalls.at(-1)!;
@@ -34694,7 +35220,7 @@ Use the attached image as context.
 			});
 		});
 
-		test('cached MCP routing proxy is disabled by default', async () => {
+		test('cached MCP routing proxy is disabled when routing is off', async () => {
 			const { runtime, storageService, configuration } = await createMcpRoutingSession(false, false);
 			const cache = new CopilotMcpToolRoutingCache(storageService, new NullLogService());
 			cache.store({ serverName: 'docs', configuration }, [{ name: 'stale_search', description: 'Search old documentation' }]);
@@ -40684,6 +41210,138 @@ Use the attached image as context.
 			assert.deepStrictEqual(await authPromise, { kind: 'cancelled' });
 		});
 
+		test('keeps a pending MCP authentication actionable through connected and ready reports', async () => {
+			const serverName = 'docs';
+			const resource = 'https://mcp.example.com';
+			const { session, runtime, mockSession } = await createAgentSession(disposables, {
+				configureMockSession: mock => {
+					mock.mcpListResult = { servers: [{ name: serverName, status: 'pending' }] };
+				},
+			});
+			const auth = runtime.handleMcpAuthRequest({
+				requestId: 'auth-before-ready', serverName, serverUrl: resource, reason: 'upscope',
+				resourceMetadata: JSON.stringify({ resource, authorization_servers: ['https://auth.example.com'] }),
+				wwwAuthenticateParams: { scope: 'write' },
+			}, { sessionId: session.sessionId });
+			const readServer = () => session.topLevelMcpCustomizations().find(server => server.name === serverName);
+			const afterChallenge = readServer()?.state.kind;
+
+			mockSession.mcpListResult = { servers: [{ name: serverName, status: 'connected', toolsLoaded: false }] };
+			mockSession.fire('session.mcp_server_status_changed', { serverName, status: 'connected' });
+			const afterConnected = readServer()?.state.kind;
+			fireMcpToolsLoaded(mockSession, serverName);
+			const afterToolsLoaded = readServer()?.state.kind;
+
+			mockSession.mcpListResult = {
+				servers: [
+					{ name: serverName, status: 'connected', toolsLoaded: true },
+					{ name: 'unrelated', status: 'connected', toolsLoaded: true },
+				]
+			};
+			mockSession.fire('session.mcp_servers_loaded', { servers: [] });
+			await timeout(0);
+			const server = readServer();
+			const handled = server?.state.kind === McpServerStatus.AuthRequired && await session.resolveMcpAuthentication({
+				resource: server.state.resource.resource, scopes: server.state.requiredScopes, token: 'test-token',
+				target: { kind: AuthenticateTargetKind.McpServer, session: session.ownerSessionUri.toString(), customizationId: server.id },
+			});
+
+			assert.deepStrictEqual({
+				states: [afterChallenge, afterConnected, afterToolsLoaded, server?.state.kind],
+				unrelated: session.topLevelMcpCustomizations().find(server => server.name === 'unrelated')?.state.kind,
+				handled,
+				auth: handled ? await raceTimeout(auth, 0) : undefined,
+			}, {
+				states: Array(4).fill(McpServerStatus.AuthRequired),
+				unrelated: McpServerStatus.Ready,
+				handled: true,
+				auth: { kind: 'token', accessToken: 'test-token' },
+			});
+		});
+
+		suite('MCP tool approval during authentication', () => {
+			const serverName = 'docs';
+			const resource = 'https://mcp.example.com';
+			const turnId = 'turn-auth-and-approval';
+			const toolCallId = 'write-docs';
+			const toolName = 'mcp_docs_write';
+			const requestId = 'auth-before-tool';
+
+			async function requestAuthenticationAndApproval() {
+				const { session, runtime, mockSession, signals } = await createAgentSession(disposables);
+				session.resetTurnState(turnId);
+				const auth = runtime.handleMcpAuthRequest({
+					requestId, serverName, serverUrl: resource, reason: 'upscope',
+					wwwAuthenticateParams: { scope: 'write' },
+				}, { sessionId: session.sessionId });
+				mockSession.fire('tool.execution_start', { toolCallId, toolName, mcpServerName: serverName });
+				const permission = runtime.handlePermissionRequest({
+					kind: 'mcp', toolCallId, toolName, serverName, toolTitle: 'Write Docs', readOnly: false,
+				}, { sessionId: session.sessionId });
+				await timeout(0);
+
+				const toolStatus = () => {
+					// Reduce the ready actions the host would dispatch for approval signals.
+					const state = reduceTurnSignals(signals.map((signal): AgentSignal => {
+						if (signal.kind !== 'pending_confirmation' || signal.state.toolCallId !== toolCallId || !signal.state.confirmationTitle) {
+							return signal;
+						}
+						return {
+							kind: 'action', resource: session.chatChannelUri,
+							action: {
+								type: ActionType.ChatToolCallReady, turnId, toolCallId,
+								invocationMessage: signal.state.invocationMessage, confirmationTitle: signal.state.confirmationTitle,
+							},
+						};
+					}), turnId);
+					const part = state.activeTurn?.responseParts.find(part => part.kind === ResponsePartKind.ToolCall && part.toolCall.toolCallId === toolCallId);
+					return part?.kind === ResponsePartKind.ToolCall ? part.toolCall.status : undefined;
+				};
+				return { session, mockSession, auth, permission, toolStatus };
+			}
+
+			test('rejects the outstanding write approval when the user cancels tool authentication', async () => {
+				const { session, auth, permission, toolStatus } = await requestAuthenticationAndApproval();
+				const beforeCancel = toolStatus();
+				session.handleClientToolCallComplete(toolCallId, {
+					success: false, pastTenseMessage: 'Cancelled authentication', error: { message: 'Authentication cancelled', code: 'cancelled' },
+				});
+
+				assert.deepStrictEqual({
+					beforeCancel,
+					auth: await raceTimeout(auth, 0),
+					permission: (await raceTimeout(permission, 0))?.kind,
+				}, {
+					beforeCancel: ToolCallStatus.AuthRequired,
+					auth: { kind: 'cancelled' },
+					permission: 'reject',
+				});
+			});
+
+			test('shows write approval after authentication and waits for the user to approve', async () => {
+				const { session, mockSession, auth, permission, toolStatus } = await requestAuthenticationAndApproval();
+				const beforeAuthentication = toolStatus();
+				const handled = await session.resolveMcpAuthentication({ resource, scopes: ['write'], token: 'test-token' });
+				const authResult = await raceTimeout(auth, 0);
+				mockSession.fire('mcp.oauth_completed', { requestId, outcome: 'token' });
+				const permissionBeforeDecision = await raceTimeout(permission, 0);
+
+				assert.deepStrictEqual({
+					beforeAuthentication, handled, authResult,
+					afterAuthentication: toolStatus(),
+					permissionBeforeDecision,
+				}, {
+					beforeAuthentication: ToolCallStatus.AuthRequired, handled: true,
+					authResult: { kind: 'token', accessToken: 'test-token' },
+					afterAuthentication: ToolCallStatus.PendingConfirmation,
+					permissionBeforeDecision: undefined,
+				});
+
+				session.respondToPermissionRequest(toolCallId, true);
+				assert.strictEqual((await raceTimeout(permission, 0))?.kind, 'approve-once');
+			});
+		});
+
 		test('client tool completion preserves shared MCP authentication for other tool calls', async () => {
 			const { session, mockSession, runtime, signals } = await createAgentSession(disposables);
 			session.resetTurnState('turn-shared-auth');
@@ -41091,6 +41749,64 @@ Use the attached image as context.
 				{ name: 'github-copilot-connector-1', source: 'managed', displayName: undefined, sourcePlugin: undefined },
 			];
 			assert.deepStrictEqual({ initial, afterStatusChange: snapshot() }, { initial: expected, afterStatusChange: expected });
+		});
+
+		test('translates structured connector discovery reauthorization failures to AuthRequired and preserves other failures as Error', async () => {
+			const connectorServerId = 'github-copilot-connector-mail';
+			const connectorUrl = 'https://api.github.com/copilot-connectors/api/v1/connectors/mail/mcp';
+			const reconnectError = 'JSON-RPC error: 1001: Connector connection requires reauthorization({"com.github/copilot-connector-errors":{"action":"reconnect","reason":"connection_broken","retryable":false}})';
+			const connectError = 'JSON-RPC error: 1006: Connector connection is missing({"com.github/copilot-connector-errors":{"action":"connect","reason":"connection_missing","retryable":false}})';
+			const configRepairError = 'JSON-RPC error: 1002: Connector connection failed({"com.github/copilot-connector-errors":{"action":"configuration_repair","reason":"connection_failed","retryable":false}})';
+
+			const { session, mockSession } = await createAgentSession(disposables, {
+				rootValues: { [AgentHostMcpConnectorsEnabledConfigKey]: true },
+				configureMockSession: m => {
+					m.connectorStatus = {
+						...m.connectorStatus,
+						catalog: { revision: 1, refreshedAtMs: 1, connectors: [{ name: 'mail', displayName: 'Mail', status: 'connected', runtimeServerIds: [connectorServerId] }] },
+						runtimeServers: [{ runtimeServerId: connectorServerId, connectorName: 'mail', status: 'failed' }],
+					};
+					m.mcpListResult = {
+						servers: [
+							{ name: connectorServerId, status: 'failed', source: 'managed', url: connectorUrl, error: reconnectError },
+							{ name: 'non-connector', status: 'failed', source: 'user', error: reconnectError },
+						],
+					};
+				},
+			});
+			session.markConnectorConfigurationChanged();
+			await session.refreshConnectors();
+
+			const stateOf = (name: string) => session.topLevelMcpCustomizations().find(server => server.name === name)?.state;
+			const initialConnector = stateOf(connectorServerId);
+			const initialNonConnector = stateOf('non-connector');
+
+			mockSession.fire('session.mcp_server_status_changed', { serverName: connectorServerId, status: 'failed', error: connectError });
+			const afterConnectMissing = stateOf(connectorServerId);
+
+			mockSession.fire('session.mcp_server_status_changed', { serverName: connectorServerId, status: 'failed', error: configRepairError });
+			const afterConfigRepair = stateOf(connectorServerId);
+
+			assert.deepStrictEqual({ initialConnector, initialNonConnector, afterConnectMissing, afterConfigRepair }, {
+				initialConnector: {
+					kind: McpServerStatus.AuthRequired,
+					reason: McpAuthRequiredReason.Expired,
+					resource: { resource: connectorUrl, resource_name: 'Mail' },
+				},
+				initialNonConnector: {
+					kind: McpServerStatus.Error,
+					error: { errorType: 'mcp-server-failed', message: reconnectError },
+				},
+				afterConnectMissing: {
+					kind: McpServerStatus.AuthRequired,
+					reason: McpAuthRequiredReason.Required,
+					resource: { resource: connectorUrl, resource_name: 'Mail' },
+				},
+				afterConfigRepair: {
+					kind: McpServerStatus.Error,
+					error: { errorType: 'mcp-server-failed', message: configRepairError },
+				},
+			});
 		});
 
 		test('declares the GitHub MCP setting only for the runtime\'s own GitHub server, not a configured server of the same name', async () => {

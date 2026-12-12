@@ -67,6 +67,10 @@ export function harnessErrorCode(error: unknown): string {
 }
 
 const EXACT: Record<string, Hint> = {
+	HARNESS_EXTENSION_CHECK_TRANSPORT: t => t('Una extensi\u00f3n declar\u00f3 su servidor de herramientas de una forma que Lola no puede usar para sus controles. Actualiz\u00e1 la extensi\u00f3n; mientras tanto el control figura como no corrido.'),
+	HARNESS_EXTENSION_CHECK_TIMEOUT: t => t('Una extensi\u00f3n tard\u00f3 m\u00e1s de dos minutos en responder un control de Lola. El control figura como no corrido; reintent\u00e1 cuando la m\u00e1quina est\u00e9 menos cargada.'),
+	HARNESS_LEDGER_BAD_ID: t => t('La conversaci\u00f3n tiene un identificador que Lola no puede usar para guardar sus tareas. Empez\u00e1 una conversaci\u00f3n nueva; la anterior queda guardada.'),
+	HARNESS_GOAL_RESUME_BRANCH_GONE: t => t('No pude seguir el objetivo frenado porque su rama de trabajo ya no est\u00e1. Pedilo de nuevo y lo empiezo desde el estado actual del proyecto.'),
 	HARNESS_SYSTEM_PERMISSION_DENIED: t => t('El sistema no dej\u00f3 leer o escribir un archivo o carpeta del proyecto. Suele pasar con carpetas creadas por otro programa o como administrador: revis\u00e1 sus permisos (Propiedades \u203a Seguridad). La ruta exacta qued\u00f3 en {0}.', ERROR_LOG),
 	HARNESS_SYSTEM_NOT_FOUND: t => t('Un archivo o carpeta que se necesitaba ya no existe: quiz\u00e1s se borr\u00f3 o se movi\u00f3 mientras se trabajaba. Reintent\u00e1; la ruta exacta qued\u00f3 en {0}.', ERROR_LOG),
 	HARNESS_SYSTEM_DISK_FULL: t => t('El disco est\u00e1 lleno. Liber\u00e1 espacio y reintent\u00e1.'),
@@ -279,4 +283,21 @@ export function recoveryHint(t: Translate, code: string): string {
 /** True when a code has its own hint instead of the generic fallback. */
 export function hasRecoveryHint(code: string): boolean {
 	return code !== 'HARNESS_OPERATION_FAILED' && (Object.hasOwn(EXACT, code) || FAMILIES.some(([pattern]) => pattern.test(code)));
+}
+
+/** A button that fixes a failure: its label and the command it runs (L6). Only codes with a fix that needs no reading. */
+export interface RecoveryAction { label: string; command: string }
+const ACTIONS: ReadonlyArray<[RegExp, (t: Translate) => RecoveryAction]> = [
+	[/^HARNESS_(UNTRUSTED_WORKSPACE|UNTRUSTED_OR_CANCELLED|UPLOAD_UNTRUSTED)$/, t => ({ label: t('Confiar en este proyecto'), command: 'workbench.trust.manage' })],
+	[/^HARNESS_(NODE_EXECUTABLE_UNAVAILABLE)$/, t => ({ label: t('Elegir Node.js'), command: 'atsHarness.selectNodeRuntime' })],
+	[/^HARNESS_(EXECUTABLE_UNAVAILABLE|SYSTEM_NOT_FOUND|SYSTEM_NETWORK|COMMAND_SANDBOX_UNAVAILABLE)$/, t => ({ label: t('Revisar mi entorno'), command: 'atsHarness.machineDoctor' })],
+	[/^HARNESS_SYSTEM_DISK_FULL$/, t => ({ label: t('Liberar espacio con Lola'), command: 'atsHarness.cleanup' })],
+	[/^HARNESS_(PROVIDER_CAPACITY_REACHED|REVIEWER_QUOTA|REVIEWER_UNAVAILABLE|NO_PROVIDER_AVAILABLE|PROVIDER_UNSUPPORTED)$/, t => ({ label: t('Elegir el proveedor'), command: 'atsHarness.selectProvider' })],
+	[/^HARNESS_(MCP_TOOL_DENIED|MCP_WRITE_DENIED|DELEGATION_DENIED|MCP_SERVER_REQUEST_DENIED)$/, t => ({ label: t('Ver mis permisos'), command: 'atsHarness.managePermissions' })],
+	[/^HARNESS_DECISIONS_(INVALID|MISSING)$/, t => ({ label: t('Ver las decisiones'), command: 'atsHarness.decisions' })]
+];
+
+/** The fix button of a code, when there is one. */
+export function recoveryAction(t: Translate, code: string): RecoveryAction | undefined {
+	return ACTIONS.find(([pattern]) => pattern.test(code))?.[1](t);
 }

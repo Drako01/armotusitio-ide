@@ -16,7 +16,7 @@ import type { ApprovalAnswer, PermissionDecision } from '../src/native-permissio
 import { projectPermissionsDigest } from '../src/native-run-integrity.ts';
 import { denialText } from '../src/native-command-policy.ts';
 
-const permissionsOf = (decision: PermissionDecision): PermissionSet => ({ preset: 'dev', warnings: [], describe: () => [], decide: () => ({ decision, source: 'user' }) });
+const permissionsOf = (decision: PermissionDecision): PermissionSet => ({ preset: 'dev', warnings: [], describe: () => [], rules: () => ({ allow: [], ask: [], deny: [] }), decide: () => ({ decision, source: 'user' }) });
 
 test('runner preparation errors preserve their system code instead of claiming a missing executable', async () => {
 	await withProject(async ({ root, config }) => {

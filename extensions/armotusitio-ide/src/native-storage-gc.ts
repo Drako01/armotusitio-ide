@@ -26,7 +26,8 @@ export interface StorageGcResult { removedRuns: number; removedCacheEntries: num
 const RUN_NAME = /^(?:motor-)?(?<started>\d{13})-[0-9a-f]{6,16}$/;
 const CACHE_NAME = /^[0-9a-f]{64}\.json$/;
 
-async function size(target: string): Promise<number> {
+/** Bytes under `target`, without following links. */
+export async function size(target: string): Promise<number> {
 	const stat = await fs.lstat(target).catch(() => undefined);
 	if (!stat) { return 0; }
 	if (!stat.isDirectory()) { return stat.size; }

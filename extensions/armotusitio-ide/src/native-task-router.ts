@@ -7,35 +7,21 @@
  * the Harness, which has no model, only distributes that decision to its existing paths and enforces their limits. A
  * decision never grants a permission: the composer mode, the permission broker and the scope check below still apply.
  */
-import { harnessBlock } from './native-roles.ts';
+import { DECISION_FORM_CONTRACT, normalizeFile as normalize, parseDecisionForm, type DecisionForm, type TaskRoute } from './native-decision-form.ts';
 import { isSensitiveGitPath } from './native-git-tools.ts';
 
-export type TaskRoute = 'answer' | 'edit' | 'goal';
-export interface TaskRouting {
-	route: TaskRoute;
-	/** What the assistant understood, shown to the user as the visible assumption. */
-	reasons: string[];
-	/** Files or folders an edit announced it will change; the run is held when it changes others. */
-	files?: string[];
-}
+export type { TaskRoute };
+/** The routing decision is the decision form (R1); the original fields keep their meaning. */
+export type TaskRouting = DecisionForm;
 
 /** Appended to the read-only turn of an Act request: the assistant decides, it does not implement in this turn. */
-export const ROUTE_CONTRACT = [
-	'Act mode: you decide how this request is handled; the IDE then runs the work with its own agents and enforces permissions. Do not modify files in this turn and do not include a harness-plan block.',
-	'Read only what you need to decide. If the message is a question or needs no change, answer it fully. If it needs a focused change, say in one or two sentences what you understood and will change, without implementing it. If it is a large deliverable with several parts (an application or system, several layers, a list of deliverables), say so in one or two sentences.',
-	'End with exactly one block. "route" is "answer", "edit" or "goal"; "files" lists the paths or folders an edit will change:',
-	'```harness-route\n{"route":"edit","summary":"what the user wants, in one sentence","files":["src/example.ts"]}\n```'
-].join('\n');
+export const ROUTE_CONTRACT = DECISION_FORM_CONTRACT;
 
-const ROUTES: ReadonlySet<string> = new Set(['answer', 'edit', 'goal']);
 const ROUTE_BLOCK = /```harness-route[ \t]*\r?\n[\s\S]*?\r?\n```/g;
 
 /** The assistant's decision, or undefined when its answer carries no valid `harness-route` block. */
 export function parseRouteDecision(answer: string): TaskRouting | undefined {
-	const value = harnessBlock(answer, 'route');
-	if (!value || !ROUTES.has(value.route as string) || typeof value.summary !== 'string' || !value.summary.trim()) { return undefined; }
-	const files = Array.isArray(value.files) ? value.files.filter((file): file is string => typeof file === 'string' && !!file.trim() && file.length <= 500).slice(0, 100).map(normalize) : [];
-	return { route: value.route as TaskRoute, reasons: [value.summary.trim().slice(0, 500)], ...(files.length ? { files } : {}) };
+	return parseDecisionForm(answer).form;
 }
 
 /** The answer as the user reads it: the decision block is for the Harness. */
@@ -43,7 +29,6 @@ export function withoutRouteBlock(answer: string): string {
 	return answer.replace(ROUTE_BLOCK, '').trim();
 }
 
-const normalize = (file: string): string => file.trim().replace(/\\/g, '/').replace(/^\.\//, '');
 
 /** Database migrations, schemas, CI workflows and environment files: a direct edit that did not announce them is held. */
 const DELICATE = /(?:^|\/)(?:\.github\/workflows\/|migrations?\/|prisma\/schema\.prisma$|schema\.sql$|\.env(?:\.[^/]*)?$)/i;

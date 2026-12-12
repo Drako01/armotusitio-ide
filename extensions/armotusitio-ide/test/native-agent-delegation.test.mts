@@ -185,3 +185,14 @@ test('a provider discovers and uses the bounded role through the authenticated r
 		assert.equal(denied.isError, true);
 	} finally { broker.dispose(); rpc.close(); child.kill(); await exited; await channel.close(); await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }); }
 });
+
+test('L8: a parent asks the other AI read-only through the broker; a parent that cannot host children only asks the other one', async () => {
+	const launched: ReadOnlyDelegation[] = [];
+	const broker = createDelegationBroker({ enabled: () => true, authorize: async () => true, launch: async input => { launched.push(input); return completed(); } });
+	const result = await broker.call({ ...request, provider: 'other' });
+	await assert.rejects(broker.call({ ...request, provider: 'codex' }), /HARNESS_DELEGATION_INPUT_INVALID/);
+	const onlyOther = createDelegationBroker({ onlyOther: true, enabled: () => true, authorize: async () => true, launch: async input => { launched.push(input); return completed(); } });
+	await onlyOther.call(request);
+	assert.deepEqual({ launched, readOnly: JSON.stringify(result).includes('read-only') }, { launched: [{ ...request, other: true }, { ...request, other: true }], readOnly: true });
+	broker.dispose(); onlyOther.dispose();
+});

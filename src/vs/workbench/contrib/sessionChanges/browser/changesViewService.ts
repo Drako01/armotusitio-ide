@@ -8,7 +8,7 @@ import { Codicon } from '../../../../base/common/codicons.js';
 import { structuralEquals } from '../../../../base/common/equals.js';
 import { Disposable, DisposableStore, IDisposable } from '../../../../base/common/lifecycle.js';
 import { LRUCache, ResourceMap } from '../../../../base/common/map.js';
-import { derived, derivedObservableWithCache, derivedOpts, IObservable, IReader, ISettableObservable, observableSignal, observableSignalFromEvent, observableValue, transaction } from '../../../../base/common/observable.js';
+import { derived, derivedObservableWithCache, derivedOpts, IObservable, IReader, ISettableObservable, ITransaction, observableSignal, observableSignalFromEvent, observableValue, transaction } from '../../../../base/common/observable.js';
 import { basename, isEqual, relativePath } from '../../../../base/common/resources.js';
 import { URI } from '../../../../base/common/uri.js';
 import { IContextKeyService, RawContextKey } from '../../../../platform/contextkey/common/contextkey.js';
@@ -25,7 +25,7 @@ import { ICodeReviewService, PRReviewStateKind } from '../../sessions/browser/co
 import { ChangesViewMode, IsolationMode } from '../../sessions/common/changes.js';
 import { getChangesEditorFileResource } from './changesEditorLabels.js';
 import type { IChangesRepository, IChangesRepositoryGroup } from '../../sessions/common/changesRepositories.js';
-import { ActiveSessionState, ChangesViewSection, findDefaultChangeset, IChangesDetailsViewState, IChangesDetailsViewStateTransfer, IChangesSessionObservables, IChangesViewSectionCollapseState, IChangesViewService, getActiveSessionChanges, getChangesOfSession } from '../../sessions/common/changesViewService.js';
+import { ActiveSessionState, ChangesViewSection, findDefaultChangeset, IChangesDetailsViewState, IChangesDetailsViewStateTransfer, IChangesSessionObservables, IChangesViewSectionCollapseState, IChangesViewService, getActiveSessionChanges, getChangesOfSession, isChangesetOfOneRepository } from '../../sessions/common/changesViewService.js';
 
 export const ChangesetReviewSupportContext = new RawContextKey<boolean>('sessions.changesetReviewSupport', false);
 export const ChangesHasRepositoriesContext = new RawContextKey<boolean>('sessions.changesHasRepositories', false, localize('changesHasRepositories', "Whether the changes of the chat are in several repositories"));
@@ -158,6 +158,7 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 			return;
 		}
 
+		const shownChangesetId = this._getShownChangesetId(activeSession.resource, activeChat);
 		transaction(tx => {
 			this._setChatChangesetSelection(activeSession.resource, activeChat.resource, changesetId
 				? { selectedChangesetId: changesetId }
@@ -166,6 +167,7 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 				this._changesetSelectionsBySession.delete(activeSession.resource);
 			}
 			this._changesetSelectionChanged.trigger(tx);
+			this._resetRepositorySelection(activeSession.resource, activeChat, shownChangesetId, tx);
 		});
 	}
 
@@ -175,22 +177,31 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 		if (!activeSession || !activeChat) {
 			return;
 		}
-		let selections = this._repositorySelectionsBySession.get(activeSession.resource);
-		if (isEqual(selections?.get(activeChat.resource), repositoryRoot)) {
+		this._setRepositorySelection(activeSession.resource, activeChat.resource, repositoryRoot, undefined);
+	}
+
+	/**
+	 * Picks the repository a chat shows the changes of, or none (`undefined`). Selecting another changeset clears it (see
+	 * {@link _resetRepositorySelection}): it then shows all repositories again, or the default one of a changeset shown one
+	 * repository at a time.
+	 */
+	private _setRepositorySelection(sessionResource: URI, chatResource: URI, repositoryRoot: URI | undefined, tx: ITransaction | undefined): void {
+		let selections = this._repositorySelectionsBySession.get(sessionResource);
+		if (isEqual(selections?.get(chatResource), repositoryRoot)) {
 			return;
 		}
 		if (repositoryRoot) {
 			if (!selections) {
-				this._repositorySelectionsBySession.set(activeSession.resource, selections = new ResourceMap());
+				this._repositorySelectionsBySession.set(sessionResource, selections = new ResourceMap());
 			}
-			selections.set(activeChat.resource, repositoryRoot);
+			selections.set(chatResource, repositoryRoot);
 		} else if (selections) {
-			selections.delete(activeChat.resource);
+			selections.delete(chatResource);
 			if (selections.size === 0) {
-				this._repositorySelectionsBySession.delete(activeSession.resource);
+				this._repositorySelectionsBySession.delete(sessionResource);
 			}
 		}
-		this._repositorySelectionChanged.trigger(undefined);
+		this._repositorySelectionChanged.trigger(tx);
 	}
 
 	showChangeset(changeset: ISessionChangeset, session?: ISession, chat?: IChat): void {
@@ -200,13 +211,33 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 			return;
 		}
 
+		const shownChangesetId = this._getShownChangesetId(activeSession.resource, activeChat);
 		transaction(tx => {
 			this._setChatChangesetSelection(activeSession.resource, activeChat.resource, {
 				selectedChangesetId: changeset.id,
 				transientChangeset: changeset,
 			});
 			this._changesetSelectionChanged.trigger(tx);
+			this._resetRepositorySelection(activeSession.resource, activeChat, shownChangesetId, tx);
 		});
+	}
+
+	/** The id of the changeset `chat` shows: the selected one, else its default. */
+	private _getShownChangesetId(sessionResource: URI, chat: IChat): string | undefined {
+		return this._changesetSelectionsBySession.get(sessionResource)?.chats.get(chat.resource)?.selectedChangesetId
+			?? findDefaultChangeset(chat.changesets.get() ?? [], undefined)?.id;
+	}
+
+	/**
+	 * Clears the repository `chat` shows after it showed the changeset `previousChangesetId`, unless both that and the one
+	 * it shows now are shown one repository at a time, such as Branch and Uncommitted Changes, which keep it.
+	 */
+	private _resetRepositorySelection(sessionResource: URI, chat: IChat, previousChangesetId: string | undefined, tx: ITransaction): void {
+		const changesetId = this._getShownChangesetId(sessionResource, chat);
+		if (previousChangesetId !== undefined && changesetId !== undefined && isChangesetOfOneRepository({ id: previousChangesetId }) && isChangesetOfOneRepository({ id: changesetId })) {
+			return;
+		}
+		this._setRepositorySelection(sessionResource, chat.resource, undefined, tx);
 	}
 
 	private readonly _viewModeObs: ISettableObservable<ChangesViewMode>;
@@ -408,7 +439,7 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 			if (selectedChangeset) {
 				return {
 					sessionResource: activeSession?.resource,
-					workspace: selectedChangeset.id === SESSION_CHANGES_CHANGESET_ID ? activeSession?.workspace.read(reader) : chatWorkspace,
+					workspace: chatWorkspace,
 					changeset: selectedChangeset,
 				};
 			}
@@ -416,7 +447,7 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 			const changeset = findDefaultChangeset(activeSessionChangesets, reader);
 			return {
 				sessionResource: activeSession?.resource,
-				workspace: changeset?.id === SESSION_CHANGES_CHANGESET_ID ? activeSession?.workspace.read(reader) : chatWorkspace,
+				workspace: chatWorkspace,
 				changeset,
 			};
 		});
@@ -449,11 +480,13 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 				};
 			}
 
+			// A changeset that loads again, as when its base branch changed, keeps its changes until the new ones are loaded.
+			const changes = isLoading
+				? (lastValue?.changeset && isEquivalentChangeset(lastValue.changeset, changeset) ? lastValue.changes : [])
+				: changeset.changes.read(reader);
 			return {
 				changeset,
-				changes: isLoading
-					? []
-					: changeset.changes.read(reader),
+				changes,
 				isLoading,
 				preservingEquivalentChangeset: false,
 			};
@@ -473,10 +506,15 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 			const chat = session ? chatOf(reader) : undefined;
 			this._repositorySelectionChanged.read(reader);
 			const root = session && chat ? this._repositorySelectionsBySession.get(session.resource)?.get(chat.resource) : undefined;
-			// A repository the workspace no longer has shows all of them again; the one repository listed only to show
-			// why one of its folders failed is never shown on its own
+			// The picked repository while the workspace still has it, else all of them, but the default one for a changeset of Git
+			// state, whose branch, base and pull request are each repository's own. The one repository listed only to show why
+			// one of its folders failed is never shown on its own
 			const repositories = repositoriesObs.read(reader);
-			return repositories.length > 1 ? this._findChangesRepository(repositories, root) : undefined;
+			if (repositories.length < 2) {
+				return undefined;
+			}
+			return this._findChangesRepository(repositories, root)
+				?? (isChangesetOfOneRepository(changesetObs.read(reader)) ? this._findDefaultChangesRepository(repositories, activeSessionChangesetProjectionObs.read(reader).workspace) : undefined);
 		});
 		// The repository's own changeset, with its Git state, base branch and pull request; subscribed only while one is shown
 		const repositoryChangesetObs = derived(reader => {
@@ -509,7 +547,12 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 		const changesObs = derivedOpts({
 			equalsFn: sessionFileChangesEqual,
 		}, reader => {
-			const changes = activeChangesStateObs.read(reader).changes;
+			const state = activeChangesStateObs.read(reader);
+			// The Session Changes are those of all the chats of the session; a chat shows those in its own folders. They are
+			// filtered here, not in the state, so that a changeset preserved across chats keeps the files of every chat
+			const changes = state.changeset?.id === SESSION_CHANGES_CHANGESET_ID
+				? this._filterChangesToChatFolders(state.changes, activeSessionChangesetProjectionObs.read(reader).workspace, sessionObs.read(reader)?.workspace.read(reader))
+				: state.changes;
 			const repository = repositoryObs.read(reader);
 			return repository ? this._filterChangesByRepository(changes, repositoriesObs.read(reader), repository) : changes;
 		});
@@ -961,9 +1004,45 @@ export class ChangesViewService extends Disposable implements IChangesViewServic
 		return deepest;
 	}
 
-	/** The repository `repositories` has with root `root`. */
+	/** The repository `repositories` has with root `root`; a folder in no repository is never one. */
 	private _findChangesRepository(repositories: readonly IChangesRepository[], root: URI | undefined): IChangesRepository | undefined {
-		return root ? repositories.find(repository => this.uriIdentityService.extUri.isEqual(repository.root, root)) : undefined;
+		return root ? repositories.find(repository => repository.kind !== undefined && this.uriIdentityService.extUri.isEqual(repository.root, root)) : undefined;
+	}
+
+	/**
+	 * The repository a changeset shown one repository at a time shows while none is picked: the one that contains the
+	 * default folder of `workspace`, else the first; a folder in no repository is never one.
+	 */
+	private _findDefaultChangesRepository(repositories: readonly IChangesRepository[], workspace: ISessionWorkspace | undefined): IChangesRepository | undefined {
+		const pickable = repositories.filter(repository => repository.kind !== undefined);
+		const defaultFolder = workspace?.folders[0]?.workingDirectory;
+		return (defaultFolder && this._findDeepestContainingRepository(pickable, defaultFolder)) ?? pickable[0];
+	}
+
+	/**
+	 * The changes of `changes` that are not in a folder or repository of `sessionWorkspace` other than those of
+	 * `chatWorkspace`, deciding by the deepest that contains each. A change in none of them is kept. A repository is
+	 * the chat's when the deepest folder containing its root is, or, in no folder, when it contains a folder of the chat;
+	 * the chat's workspace is not asked for its repositories, as it keeps those of the whole session.
+	 */
+	private _filterChangesToChatFolders<T extends ISessionFileChange>(changes: readonly T[], chatWorkspace: ISessionWorkspace | undefined, sessionWorkspace: ISessionWorkspace | undefined): readonly T[] {
+		if (!chatWorkspace || !sessionWorkspace) {
+			return changes;
+		}
+		const extUri = this.uriIdentityService.extUri;
+		const chatFolders = chatWorkspace.folders.map(folder => folder.workingDirectory);
+		const folders = [
+			...chatFolders.map(root => ({ root, isChat: true })),
+			...sessionWorkspace.folders.map(folder => folder.workingDirectory)
+				.filter(root => !chatFolders.some(folder => extUri.isEqual(folder, root)))
+				.map(root => ({ root, isChat: false })),
+		];
+		const isChatRoot = (root: URI) => this._findDeepestContainingRepository(folders, root)?.isChat ?? chatFolders.some(folder => extUri.isEqualOrParent(folder, root));
+		const roots = [...folders, ...(sessionWorkspace.repositories ?? []).map(repository => ({ root: repository.root, isChat: isChatRoot(repository.root) }))];
+		if (roots.every(root => root.isChat)) {
+			return changes;
+		}
+		return changes.filter(change => this._findDeepestContainingRepository(roots, getChangesEditorFileResource(change))?.isChat !== false);
 	}
 
 	/**

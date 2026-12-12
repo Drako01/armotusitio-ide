@@ -14,7 +14,7 @@ import { JobTable, MAX_RUNNING_JOBS } from '../src/native-jobs.ts';
 import type { PermissionSet } from '../src/native-permissions.ts';
 import type { PermissionDecision } from '../src/native-permissions-types.ts';
 
-const permissionsOf = (decision: PermissionDecision): PermissionSet => ({ preset: 'dev', warnings: [], describe: () => [], decide: () => ({ decision, source: 'user' }) });
+const permissionsOf = (decision: PermissionDecision): PermissionSet => ({ preset: 'dev', warnings: [], describe: () => [], rules: () => ({ allow: [], ask: [], deny: [] }), decide: () => ({ decision, source: 'user' }) });
 const wait = (ms: number): Promise<void> => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (condition: () => boolean, ms = 8000): Promise<void> => { const end = Date.now() + ms; while (!condition() && Date.now() < end) { await wait(50); } };
 

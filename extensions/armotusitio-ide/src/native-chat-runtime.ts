@@ -10,9 +10,10 @@ import { createCommandPolicy } from './native-command-policy.ts';
 import { cardSurfaces, surfaceDetail } from './native-exec-surfaces.ts';
 import { requestApproval } from './native-approval.ts';
 import { parseTransportSetting } from './native-agent-transport.ts';
-import { addUserRule } from './native-permissions.ts';
+import { addUserRule, loadPermissions } from './native-permissions.ts';
+import { windowExtensionServers } from './native-extension-mcp.ts';
 import { impactedGates, nativePlanRevision, prioritizeGates, type Plan } from './native-harness.ts';
-import type { ChatImplementOutcome, ChatRuntime } from './native-chat-session.ts';
+import type { ChatImplementOutcome, ChatRuntime, LolaPorts } from './native-chat-session.ts';
 import { harnessErrorCode, promptBudget, type GateSummary } from './native-chat.ts';
 import { gateKind, type EvidenceEntry, type GateFailure } from './native-task-evidence.ts';
 import { loadProjectConfig } from './native-project.ts';
@@ -35,6 +36,11 @@ import { describeAgentIsolation, meetsWriterIsolation } from './native-isolation
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import type { Host, HarnessServices } from './native-harness-services.ts';
+import type { DecisionForm } from './native-decision-form.ts';
+import type { GoalEndListener } from './native-goal-integration.ts';
+import { RouteDecisionLog, TaskLedger } from './native-task-ledger.ts';
+import { LolaNotebook, RouteClassifier, provenGuess } from './native-lola-notebook.ts';
+import { askLocalModel, localModelEndpoint } from './native-local-model.ts';
 
 /** Longest part of a change's patch an independent reviewer receives. */
 const REVIEW_PATCH_CHARS = 60_000;
@@ -74,6 +80,56 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 			detectProjectCommandsEnabled() && (await inspectHarnessAuthority(root)).engine === 'ide-native'
 				? readProjectInstructions(root, 12 * 1024, guides.map(guide => guide.path))
 				: { files: [], text: '' };
+		// Lola's memory and rules (master plan L0-L2): the ledger and the decision log live in the project's Harness storage.
+		const lolaStorage = async (): Promise<string> => metricsDirectory(await rootOf());
+		const notebook = new LolaNotebook(lolaStorage);
+		const lola: LolaPorts = {
+			notebook,
+			ledger: new TaskLedger(lolaStorage), log: new RouteDecisionLog(lolaStorage),
+			secondOpinion: () => settings.decisionSecondOpinion(),
+			// A1-A3: the notebook stays local; the classifier only guesses in shadow and never decides.
+			memory: async request => settings.learning() ? { preferences: await notebook.approvedPreferences(), examples: await notebook.similar(request) } : { preferences: [], examples: [] },
+			learned: async event => {
+				if (!settings.learning()) { return; }
+				const shadow = RouteClassifier.train((await notebook.read()).examples).predict(event.request).route;
+				// A4: Lola's own local model guesses in shadow too, only when the user serves one on this machine.
+				const configured = settings.localModel();
+				const endpoint = localModelEndpoint(configured.url, configured.model);
+				const local = endpoint ? (await askLocalModel(endpoint, event.request))?.route : undefined;
+				await notebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}), ...(local ? { local } : {}) });
+			},
+			ownRoute: async request => {
+				if (!settings.learning()) { return undefined; }
+				const examples = (await notebook.read()).examples;
+				const configured = settings.localModel();
+				const endpoint = localModelEndpoint(configured.url, configured.model);
+				if (endpoint && provenGuess(examples, 'local')) { return (await askLocalModel(endpoint, request))?.route; }
+				const guess = provenGuess(examples, 'shadow') ? RouteClassifier.train(examples).predict(request) : undefined;
+				return guess?.confident ? guess.route : undefined;
+			},
+			settled: async (conversationId, outcome, routes) => { if (settings.learning()) { await notebook.settle(conversationId, outcome, routes); } },
+			lesson: async ask => {
+				const request = settings.learning() ? await notebook.lessonRequest() : undefined;
+				if (!request || !await notebook.takeTeachingCall(settings.teachingCallsPerDay())) { return undefined; }
+				const answer = await ask(request);
+				return answer ? (await notebook.applyLesson(answer)).summary : undefined;
+			},
+			git: async () => {
+				const root = await rootOf();
+				const [branch, status, merging] = await Promise.all([
+					gitOutput(root, ['branch', '--show-current']).then(String, () => ''),
+					gitOutput(root, ['status', '--porcelain=v1']).then(String, () => ''),
+					fs.stat(path.join(root, '.git', 'MERGE_HEAD')).then(() => true, () => false)
+				]);
+				return { ...(branch.trim() ? { branch: branch.trim() } : {}), merging, dirty: !!status.trim() };
+			},
+			facts: async () => {
+				const root = await rootOf();
+				const [permissions, extensions] = await Promise.all([loadPermissions(root), windowExtensionServers(vscode, root).catch(() => undefined)]);
+				const goals = goalIntegration.list().filter(goal => goal.project === String(folder.name ?? '')).map(goal => goal.objective.slice(0, 160) + ' [' + goal.status + ']');
+				return { rules: permissions.rules(), extensions: Object.keys(extensions?.tools ?? {}), goals };
+			}
+		};
 		return {
 			async skills(input) {
 				const directory = await skillDirectory();
@@ -135,8 +191,9 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 			preflight: async () => doctorFor(await rootOf(), true),
 			// Compound Act requests reuse the goal engine (JUN-001); `direct` keeps every Act request on the direct writer.
 			// Read live, so changing the setting applies to the next message without reloading the window.
+			lola,
 			get startGoal() {
-				return settings.actRouting() === 'direct' ? undefined : (objective: string, onEnd?: (summary: string) => void) => goalIntegration.startFromChat(folder, objective, onEnd);
+				return settings.actRouting() === 'direct' ? undefined : (objective: string, onEnd?: GoalEndListener, form?: DecisionForm) => goalIntegration.startFromChat(folder, objective, onEnd, form);
 			},
 			// Every verified change gets an independent read-only review, by the other provider when it is usable (setting off: none).
 			get review() {

@@ -110,6 +110,30 @@ export class HarnessSettings {
 	/** `direct` keeps every Act request on the direct writer; anything else lets compound requests start a goal. */
 	actRouting(): string { return this.section().get<string>('actRouting', 'auto'); }
 
+	/** Second opinion (master plan R4) on decisions with impact; off until the user's real test. */
+	decisionSecondOpinion(): boolean { return this.section().get<boolean>('decisionSecondOpinion', false) === true; }
+
+	/** Lola's notebook (A1): local only; any value other than `off` keeps it on. */
+	learning(): boolean { return this.section().get<string>('learning', 'on') !== 'off'; }
+
+	/** Daily cap of teaching calls (teachers): `on` is 20, `off` is 0, a number is that cap. */
+	teachingCallsPerDay(): number {
+		const value: unknown = this.section().get('learningTeaching', 'on');
+		if (value === 'off') { return 0; }
+		return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : 20;
+	}
+
+	/** Lola's own local model in shadow (A4): an address on this machine and a model name; empty is off. */
+	localModel(): { url: string; model: string } {
+		return { url: this.section().get<string>('localModelUrl', '') ?? '', model: this.section().get<string>('localModelName', '') ?? '' };
+	}
+
+	/** Lola's collector: `auto`, `ask` or `off`. */
+	storageCleanup(): 'auto' | 'ask' | 'off' {
+		const value = this.section().get<string>('storageCleanup', 'auto');
+		return value === 'ask' || value === 'off' ? value : 'auto';
+	}
+
 	/** Every verified change gets an independent read-only review unless the user turned it off. */
 	independentReview(): boolean { return this.section().get<boolean>('independentReview', true) !== false; }
 

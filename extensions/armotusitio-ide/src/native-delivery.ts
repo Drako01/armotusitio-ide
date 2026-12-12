@@ -40,6 +40,25 @@ export async function createDelivery(root: string, storage: string, objective: s
 	return { root, branch, base, worktree: await fs.realpath(worktree), ...(baseBranch ? { baseBranch } : {}) };
 }
 
+/** Where a goal on the user's own branch can go back to (R8): the commit it started from and, with uncommitted work, a stash commit of it. */
+export interface RestorePoint { branch?: string; head: string; ref: string; work?: string }
+
+/**
+ * R8: before a goal works on the current branch, its starting point is kept under `refs/harness/restore/<id>` without touching
+ * the tree or the index. Uncommitted work is saved with `git stash create` (a commit nothing references, kept by the ref).
+ * During a merge with unresolved files git cannot make that commit; the point then keeps the HEAD only and says so.
+ * A repository without commits has no point to keep.
+ */
+export async function saveRestorePoint(root: string, id: string): Promise<RestorePoint | undefined> {
+	const head = await git(root, ['rev-parse', '--verify', '--quiet', 'HEAD']).catch(() => undefined);
+	if (!head) { return undefined; }
+	const branch = await git(root, ['symbolic-ref', '--quiet', '--short', 'HEAD']).catch(() => undefined);
+	const work = await git(root, ['stash', 'create', 'harness restore point ' + id]).catch(() => '') || undefined;
+	const ref = 'refs/harness/restore/' + id.replace(/[^a-z0-9-]/gi, '-');
+	await git(root, ['update-ref', ref, work ?? head]);
+	return { head, ref, ...(branch ? { branch } : {}), ...(work ? { work } : {}) };
+}
+
 /** A structured git tool bound to the delivery's worktree, with its guards and permission cards. */
 export type DeliveryGitTool = (name: 'git_push' | 'git_pr_upsert', input: Record<string, unknown>) => Promise<{ isError: boolean; text: string }>;
 export interface PublishedDelivery { pushed: boolean; pullRequest?: string; /** Tool refusal or failure, as the tool reported it. */ error?: string }
@@ -105,7 +124,7 @@ export function deliveryPackage(content: DeliveryContent): string {
 	const lines = [
 		'# Entrega: ' + state.charter.objective.split('\n')[0].slice(0, 120), '',
 		'**Estado:** ' + state.status + (state.reason ? ' (' + state.reason + ')' : ''), '',
-		'## Qu\u00e9 se hizo', ...state.steps.map(step => '- ' + step.title + ' — ' + step.status + (step.metric === undefined ? '' : ' · m\u00e9trica ' + step.metric)), ''
+		'## Qu\u00e9 se hizo', ...state.steps.map(step => '- ' + step.title + (step.provider ? ' (' + step.provider + ')' : '') + ' — ' + step.status + (step.metric === undefined ? '' : ' · m\u00e9trica ' + step.metric)), ''
 	];
 	if (state.baseline !== undefined) { lines.push('## M\u00e9tricas', '- Antes: ' + state.baseline, '- Despu\u00e9s: ' + (metrics.at(-1) ?? state.baseline), ''); }
 	if (content.spec?.criteria.length) { lines.push('## Criterios de aceptaci\u00f3n', ...content.spec.criteria.map(criterion => '- ' + criterion.id + ': ' + criterion.then), ''); }

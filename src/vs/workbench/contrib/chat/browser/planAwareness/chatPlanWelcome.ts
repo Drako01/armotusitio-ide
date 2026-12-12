@@ -21,7 +21,7 @@ import { ITelemetryService } from '../../../../../platform/telemetry/common/tele
 import { IWorkbenchContribution } from '../../../../common/contributions.js';
 import { IWorkbenchAssignmentService } from '../../../../services/assignment/common/assignmentService.js';
 import { ChatAgentLocation } from '../../common/constants.js';
-import { CHAT_WELCOME_ACTIVE_REQUESTS, CHAT_WELCOME_SETTING_ID, ChatWelcomeTreatment, getPlanFacts, getPlanListParts, getPlanTelemetry, IPlanFact, IPlanSummary, IPlanTelemetry, PlanNudgeId, PlanNudgeSurface, shouldShowPlanInChatWelcome } from '../../common/planAwareness/chatPlanAwareness.js';
+import { CHAT_WELCOME_ACTIVE_REQUESTS, CHAT_WELCOME_SETTING_ID, ChatWelcomeTreatment, getPlanFacts, getPlanListParts, IPlanFact, IPlanSummary, PlanNudgeId, PlanNudgeSurface, shouldShowPlanInChatWelcome } from '../../common/planAwareness/chatPlanAwareness.js';
 import { AgentSessionProviders, AgentSessionTarget } from '../agentSessions/agentSessions.js';
 import { IChatWidget } from '../chat.js';
 import { SHOW_CHAT_STATUS_DASHBOARD_COMMAND_ID } from '../chatStatus/chatStatus.js';
@@ -137,22 +137,20 @@ export class ChatPlanWelcome extends Disposable implements IWorkbenchContributio
 		dom.append(element, $('.chat-plan-welcome-title', { id: titleId }, localize('planAwareness.welcome.title', "Included in your {0} plan", summary.planName)));
 
 		const list = dom.append(element, $('ul.chat-plan-welcome-facts'));
-		const facts = getPlanFacts(summary, language);
-		const telemetry = getPlanTelemetry(summary, facts);
-		for (const fact of facts) {
+		for (const fact of getPlanFacts(summary, language)) {
 			const item = dom.append(list, $('li'));
 			// One line of text tall, so the check mark centers on the first line of a fact that wraps
 			dom.append(dom.append(item, $('span.chat-plan-welcome-check', { 'aria-hidden': 'true' })), $('span')).classList.add(...ThemeIcon.asClassNameArray(Codicon.check));
-			this.appendFact(dom.append(item, $('span')), fact, widget, telemetry, store);
+			this.appendFact(dom.append(item, $('span')), fact, widget, store);
 		}
 
 		if (!this.shownRecorded) {
 			this.shownRecorded = true;
-			this.planAwarenessService.recordAction(PlanNudgeId.ChatWelcome, PlanNudgeSurface.ChatWelcome, PlanNudgeAction.Shown, telemetry);
+			this.planAwarenessService.recordAction(PlanNudgeId.ChatWelcome, PlanNudgeSurface.ChatWelcome, PlanNudgeAction.Shown);
 		}
 	}
 
-	private appendFact(container: HTMLElement, fact: IPlanFact, widget: IChatWidget, telemetry: IPlanTelemetry, store: DisposableStore): void {
+	private appendFact(container: HTMLElement, fact: IPlanFact, widget: IChatWidget, store: DisposableStore): void {
 		dom.append(container, document.createTextNode(fact.before));
 		const emphasis = dom.append(container, $('strong'));
 		const choices = fact.choices;
@@ -163,7 +161,7 @@ export class ChatPlanWelcome extends Disposable implements IWorkbenchContributio
 					type: 'button',
 					'aria-label': localize('planAwareness.welcome.usage', "{0}. Show Copilot Usage", fact.emphasis),
 				}, fact.emphasis));
-				store.add(dom.addDisposableListener(button, dom.EventType.CLICK, () => this.showCopilotDashboard(button, telemetry)));
+				store.add(dom.addDisposableListener(button, dom.EventType.CLICK, () => this.showCopilotDashboard(button)));
 			}
 		} else {
 			// Each name opens its picker, and the separators between them stay text
@@ -179,7 +177,7 @@ export class ChatPlanWelcome extends Disposable implements IWorkbenchContributio
 						? localize('planAwareness.welcome.model', "Use {0}", name)
 						: localize('planAwareness.welcome.harness', "Use the {0} harness", name),
 				}, name));
-				store.add(dom.addDisposableListener(button, dom.EventType.CLICK, () => choices.kind === 'model' ? this.useModel(widget, name, telemetry) : this.useHarness(widget, name, telemetry)));
+				store.add(dom.addDisposableListener(button, dom.EventType.CLICK, () => choices.kind === 'model' ? this.useModel(widget, name) : this.useHarness(widget, name)));
 			}
 		}
 		dom.append(container, document.createTextNode(fact.after));
@@ -190,8 +188,8 @@ export class ChatPlanWelcome extends Disposable implements IWorkbenchContributio
 	 * plan the user used. Next to the clicked text when the status bar does not
 	 * show the Copilot entry.
 	 */
-	private async showCopilotDashboard(target: HTMLElement, telemetry: IPlanTelemetry): Promise<void> {
-		this.planAwarenessService.recordAction(PlanNudgeId.ChatWelcome, PlanNudgeSurface.ChatWelcome, PlanNudgeAction.Usage, telemetry);
+	private async showCopilotDashboard(target: HTMLElement): Promise<void> {
+		this.planAwarenessService.recordAction(PlanNudgeId.ChatWelcome, PlanNudgeSurface.ChatWelcome, PlanNudgeAction.Usage);
 		if (await this.commandService.executeCommand<boolean>(SHOW_CHAT_STATUS_DASHBOARD_COMMAND_ID)) {
 			return;
 		}
@@ -216,8 +214,8 @@ export class ChatPlanWelcome extends Disposable implements IWorkbenchContributio
 	 * Selects the model and opens the model picker on it, so the user sees where
 	 * models are picked.
 	 */
-	private useModel(widget: IChatWidget, name: string, telemetry: IPlanTelemetry): void {
-		this.planAwarenessService.recordAction(PlanNudgeId.ChatWelcome, PlanNudgeSurface.ChatWelcome, PlanNudgeAction.Primary, { ...telemetry, choice: name });
+	private useModel(widget: IChatWidget, name: string): void {
+		this.planAwarenessService.recordAction(PlanNudgeId.ChatWelcome, PlanNudgeSurface.ChatWelcome, PlanNudgeAction.Primary);
 		const control = widget.input.getModelPickerControl();
 		if (!control) {
 			widget.input.openModelPicker();
@@ -235,8 +233,8 @@ export class ChatPlanWelcome extends Disposable implements IWorkbenchContributio
 	 * Switches to the harness and opens the harness picker, so the user sees where
 	 * harnesses are picked.
 	 */
-	private useHarness(widget: IChatWidget, name: string, telemetry: IPlanTelemetry): void {
-		this.planAwarenessService.recordAction(PlanNudgeId.ChatWelcome, PlanNudgeSurface.ChatWelcome, PlanNudgeAction.Secondary, { ...telemetry, choice: name });
+	private useHarness(widget: IChatWidget, name: string): void {
+		this.planAwarenessService.recordAction(PlanNudgeId.ChatWelcome, PlanNudgeSurface.ChatWelcome, PlanNudgeAction.Secondary);
 		const type = HARNESS_SESSION_TYPES[name];
 		if (type) {
 			widget.input.selectSessionTarget(type, { openPicker: true });

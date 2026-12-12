@@ -23,7 +23,9 @@ const MAX_ENTRIES = 4000;
 const SKIP = new Set(['node_modules', '.git', 'vendor', 'dist', 'build', 'target', 'out', 'bin', 'obj', '.venv', 'venv', '__pycache__', '.next', '.turbo', '.cache', '.artifacts', 'coverage', '.harness']);
 const MARKERS: Array<[RegExp, Ecosystem]> = [
 	[/^go\.mod$/, 'go'], [/^package\.json$/, 'node'], [/^(pyproject\.toml|setup\.py|requirements[\w.-]*\.txt)$/, 'python'], [/^Cargo\.toml$/, 'rust'],
-	[/\.(csproj|sln)$/, 'dotnet'], [/^(pom\.xml|build\.gradle(\.kts)?)$/, 'java'], [/^composer\.json$/, 'php'], [/^Gemfile$/, 'ruby']
+	// Loose scripts count too (L5): `scripts/preflight.py` needs Python even without a manifest, and a wrapper is a Java build.
+	[/^[\w.-]+\.py$/, 'python'],
+	[/\.(csproj|sln)$/, 'dotnet'], [/^(pom\.xml|build\.gradle(\.kts)?|settings\.gradle(\.kts)?|gradlew|mvnw)$/, 'java'], [/^composer\.json$/, 'php'], [/^Gemfile$/, 'ruby']
 ];
 const LOCKFILES: Array<[string, Subproject['packageManager']]> = [['pnpm-lock.yaml', 'pnpm'], ['yarn.lock', 'yarn'], ['bun.lockb', 'bun'], ['bun.lock', 'bun'], ['package-lock.json', 'npm']];
 
