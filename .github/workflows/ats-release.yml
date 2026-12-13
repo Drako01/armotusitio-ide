@@ -78,11 +78,11 @@ jobs:
           elif [ "${#missing[@]}" -ne 0 ]; then
             echo "::error::Partial Authenticode configuration, missing: ${missing[*]} (docs/guia/07-releases.md)."; exit 1
           fi
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.REHEARSAL == 'true' && github.event.pull_request.head.sha || 'main' }}
           fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
       - name: Validate the reviewed release revision without changing main
@@ -106,13 +106,13 @@ jobs:
     steps:
       - name: Free disk space for the VS Code build
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL && df -h /
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.commit }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build/cache/linux/${{ matrix.arch }}
           key: ats-linux-${{ matrix.arch }}-${{ hashFiles('.nvmrc', 'package.json', 'pnpm-lock.yaml', 'remote/pnpm-lock.yaml', 'build/pnpm-lock.yaml', '**/pnpm-workspace.yaml') }}
@@ -122,7 +122,7 @@ jobs:
           # Read-only token of this job, for the GitHub API rate limit of the sysroot download.
           ATS_LINUX_SYSROOT_TOKEN: ${{ github.token }}
         run: node scripts/ats-build-linux.mts --arch ${{ matrix.arch }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ats-linux-${{ matrix.arch }}
           path: .build/releases/*
@@ -155,17 +155,17 @@ jobs:
         run: |
           git config --global user.name 'github-actions[bot]'
           git config --global user.email '41898282+github-actions[bot]@users.noreply.github.com'
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.prepare.outputs.commit }}
           fetch-depth: 0
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
       - uses: ./.github/actions/setup-pnpm
       # node_modules is not cached on Windows: restored from the cache, pnpm's links come back unreadable ("Access is
       # denied" while inspecting optional dependencies) and every install retry fails. A fresh install takes about a minute.
-      - uses: actions/cache@5a3ec84eff668545956fd18022155c47e93e2684
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .build/npm
           key: ats-windows-x64-${{ hashFiles('.nvmrc', 'package.json', '**/pnpm-lock.yaml', '**/pnpm-workspace.yaml', '**/.pnpmfile.mjs', 'extensions/armotusitio-ide/package-lock.json', 'build/npm/**') }}
@@ -188,7 +188,7 @@ jobs:
             Start-Sleep -Seconds 10
           }
           exit 1
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ats-linux-*
           path: .build/releases
@@ -247,7 +247,7 @@ jobs:
           exit $LASTEXITCODE
       - name: Keep the rehearsal installers for a smoke test
         if: env.REHEARSAL == 'true'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ats-rehearsal-windows
           path: .build/releases/*.exe
@@ -355,11 +355,11 @@ jobs:
       FOUNDRY_LOCAL_SKIP_INSTALL: '1'
       GYP_DEFINES: 'kerberos_use_rtld=false'
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.mac-resolve.outputs.commit }}
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
       - uses: ./.github/actions/setup-pnpm
@@ -439,7 +439,7 @@ jobs:
           (cd "$artifact_dir" && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test -z "$(git status --porcelain --untracked-files=no)"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ats-mac-${{ matrix.arch }}
           path: ${{ runner.temp }}/ats-macos-release/*
@@ -455,7 +455,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ats-mac-*
           path: mac-assets
@@ -515,11 +515,11 @@ jobs:
     env:
       ATS_STORE_RELEASE_TAG: ${{ inputs.store_release_tag || github.event.release.tag_name || needs.prepare.outputs.tag }}
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event_name == 'release' && 'main' || github.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .nvmrc
       - name: Package the verified published ZIP for Microsoft Store
@@ -527,7 +527,7 @@ jobs:
         run: |
           node scripts/ats-store-release.mts "$env:ATS_STORE_RELEASE_TAG"
           exit $LASTEXITCODE
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ats-store-msix-${{ github.run_id }}
           path: |
@@ -557,7 +557,7 @@ jobs:
         shell: pwsh
         run: |
           if ($env:ATS_STORE_PRODUCT_ID -cnotmatch '^[0-9A-Z]{12}$') { throw 'ATS_STORE_PRODUCT_ID must be the 12-character Store ID' }
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: env.STORE_CHECK_ONLY != 'true'
         with:
           name: ats-store-msix-${{ github.run_id }}
