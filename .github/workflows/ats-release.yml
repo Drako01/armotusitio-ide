@@ -338,10 +338,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Standard hosted runners: arm64 has 7 GB RAM, Intel has 14 GB.
+          # Leave headroom for macOS, esbuild and other native processes.
           - arch: arm64
             runner: macos-15
+            node_heap_mb: 4096
           - arch: x64
             runner: macos-15-intel
+            node_heap_mb: 8192
     env:
       VSCODE_ARCH: ${{ matrix.arch }}
       npm_config_arch: ${{ matrix.arch }}
@@ -380,7 +384,12 @@ jobs:
       - name: Build the branded macOS client
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: pnpm run gulp "vscode-darwin-$VSCODE_ARCH"
+          # Inherited by the Node child that bundles out-vscode; scoped to this step.
+          NODE_OPTIONS: --max-old-space-size=${{ matrix.node_heap_mb }}
+        run: |
+          set -euo pipefail
+          node -e 'const os = require("node:os"); const v8 = require("node:v8"); console.log("Runner RAM MiB: " + Math.round(os.totalmem()/1048576) + "; V8 heap limit MiB: " + Math.round(v8.getHeapStatistics().heap_size_limit/1048576)); if (v8.getHeapStatistics().heap_size_limit < Number(process.env.NODE_OPTIONS.split("=")[1])*1048576) process.exit(1)'
+          pnpm run gulp "vscode-darwin-$VSCODE_ARCH"
       - name: Verify, ad-hoc sign and archive the app
         env:
           SOURCE_COMMIT: ${{ needs.mac-resolve.outputs.commit }}
