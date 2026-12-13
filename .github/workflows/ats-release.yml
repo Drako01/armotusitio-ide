@@ -372,6 +372,10 @@ jobs:
           test "$(node -p process.arch)" = "$VSCODE_ARCH"
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           xcode-select -p
+          # Validate lipo argument order on the native Node executable before the expensive build.
+          expected="$VSCODE_ARCH"
+          if [[ "$expected" == x64 ]]; then expected=x86_64; fi
+          lipo "$(node -p process.execPath)" -verify_arch "$expected"
           python3 -m pip install --break-system-packages setuptools
           pnpm run preinstall
           for attempt in 1 2 3; do
@@ -413,11 +417,16 @@ jobs:
           binary="$app/Contents/MacOS/$executable"
           expected="$VSCODE_ARCH"
           if [[ "$expected" == x64 ]]; then expected=x86_64; fi
-          lipo -verify_arch "$expected" "$binary"
+          # Xcode parses every argument after -verify_arch as an architecture.
+          test -f "$binary"
+          lipo -archs "$binary"
+          lipo "$binary" -verify_arch "$expected"
           codesign --force --deep --sign - "$app"
           codesign --verify --deep --strict "$app"
-          mkdir -p .build/macos-release
-          zip="$PWD/.build/macos-release/ArmotuSitio-IDE-$RELEASE_VERSION-mac-$VSCODE_ARCH.zip"
+          # Keep release artifacts outside hidden .build directories (upload-artifact v4).
+          artifact_dir="$RUNNER_TEMP/ats-macos-release"
+          mkdir -p "$artifact_dir"
+          zip="$artifact_dir/ArmotuSitio-IDE-$RELEASE_VERSION-mac-$VSCODE_ARCH.zip"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
           unzip -tq "$zip"
           smoke=$(mktemp -d)
@@ -427,13 +436,13 @@ jobs:
           codesign --verify --deep --strict "$extracted"
           "$extracted/Contents/Resources/app/bin/code" --version | tee "$smoke/version.txt"
           grep -Fx "$SOURCE_COMMIT" "$smoke/version.txt"
-          (cd .build/macos-release && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
+          (cd "$artifact_dir" && shasum -a 256 "$(basename "$zip")" > "$(basename "$zip").sha256")
           test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
           test -z "$(git status --porcelain --untracked-files=no)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ats-mac-${{ matrix.arch }}
-          path: .build/macos-release/*
+          path: ${{ runner.temp }}/ats-macos-release/*
           if-no-files-found: error
           retention-days: 2
   mac-publish:
