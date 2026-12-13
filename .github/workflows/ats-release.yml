@@ -328,6 +328,8 @@ jobs:
           } >> "$GITHUB_OUTPUT"
   mac-build:
     needs: mac-resolve
+    # Manual backfill intentionally skips the normal release ancestors.
+    if: always() && !cancelled() && needs.mac-resolve.result == 'success'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 360
     permissions:
@@ -427,7 +429,9 @@ jobs:
           retention-days: 2
   mac-publish:
     needs: [mac-resolve, mac-build]
-    if: needs.mac-resolve.outputs.publish == 'true' && github.ref == 'refs/heads/main'
+    if: >-
+      always() && !cancelled() && needs.mac-resolve.result == 'success' &&
+      needs.mac-build.result == 'success' && needs.mac-resolve.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
