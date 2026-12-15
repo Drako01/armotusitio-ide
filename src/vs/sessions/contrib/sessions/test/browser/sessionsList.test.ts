@@ -2066,6 +2066,9 @@ suite('Sessions - SessionsList', () => {
 		});
 
 		test('rows that a change of session data keeps look as they would after rendering every row again, in both sidebar layouts', async () => {
+			// Keep relative timestamps stable while the two lists render on real frames.
+			const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ['Date'] });
+			disposables.add(toDisposable(() => clock.restore()));
 			const pin = upcastPartial<IPinnedCanvas>({
 				id: 'plan',
 				title: constObservable('Canvas plan'),
@@ -9283,11 +9286,14 @@ suite('Sessions - SessionsList', () => {
 			list.layout(400, 320);
 			list.filters.setInboxWorkspace(getInboxWorkspaceFilter(hydrated));
 			const rows = () => list.getVisibleSessions().map(session => session.sessionId);
+			const nextFrame = () => new Promise<void>(resolve => disposables.add(scheduleAtNextAnimationFrame(mainWindow, () => resolve(), -1000)));
 			const before = rows();
 			workspace.set(hydrated.workspace.get(), undefined);
-			await retry(async () => assert.deepStrictEqual(rows(), ['hydrating']), 10, 30);
+			await nextFrame();
+			assert.deepStrictEqual(rows(), ['hydrating']);
 			workspace.set(undefined, undefined);
-			await retry(async () => assert.deepStrictEqual(rows(), []), 10, 30);
+			await nextFrame();
+			assert.deepStrictEqual(rows(), []);
 			assert.deepStrictEqual({ before, scopePreserved: list.filters.hasInboxScope }, { before: [], scopePreserved: true });
 		});
 
