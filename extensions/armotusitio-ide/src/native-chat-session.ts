@@ -31,7 +31,7 @@ import type { ActivityActionId, ActivityItem } from './native-activity-feed.ts';
 import type { RunDiffSummary, RunFileChange } from './native-run-diff.ts';
 import { summarizeSteps, upsertStep, type AgentTodo, type ChatStep } from './native-run-steps.ts';
 import {
-	buildContinuationInstruction, buildConversationDelta, buildConversationInstruction, buildDirectInstruction, buildImplementationInstruction, buildRepairInstruction, buildReviewFixInstruction, buildReviewInstruction, chatMessage, MAX_SUSPENDED, DIRECT_PLAN_VERSION, directPlan, extractChatPlan, harnessErrorCode, harnessErrorDetail, latestPlanMessage, MAX_COLLABORATION_TURNS, MAX_USER_MESSAGE_CHARS, pendingAlive, promptBudget, samePlanContent,
+	buildContinuationInstruction, buildConversationDelta, buildConversationInstruction, buildDirectInstruction, buildImplementationInstruction, buildRepairInstruction, buildReviewFixInstruction, buildReviewInstruction, chatMessage, MAX_SUSPENDED, DIRECT_EDIT_COMMAND, DIRECT_PLAN_VERSION, directPlan, extractChatPlan, harnessErrorCode, harnessErrorDetail, latestPlanMessage, MAX_COLLABORATION_TURNS, MAX_USER_MESSAGE_CHARS, pendingAlive, promptBudget, samePlanContent,
 	type ChatConversation, type ChatMessage, type CollaborationTurn, type ChatMode, type ChatPlan, type ChatProjectContext, type ChatRunSummary, type ChatStore, type GateSummary, type ImplementStage, type RepairStopReason, type RunStatus, type SuspendedIntent
 } from './native-chat.ts';
 import { MAX_CORRECTIONS } from './native-orchestrator.ts';
@@ -820,11 +820,14 @@ export class HarnessChatSession {
 	async send(input: string, mode: ChatMode = 'ask', attachments: SendAttachments = {}): Promise<void> {
 		// In-memory images ride along only where a native conversation can take them; every attachment is also a project file
 		// named in `attachments.context`, so Act runs and other transports open it with their own file tools.
-		const body = typeof input === 'string' ? input.trim() : '';
+		const request = typeof input === 'string' ? input.trim() : '';
+		const explicitEdit = DIRECT_EDIT_COMMAND.test(request);
+		const body = explicitEdit ? request.replace(DIRECT_EDIT_COMMAND, '').trim() : request;
+		if (explicitEdit) { mode = 'act'; }
 		if (!body || body.length > MAX_USER_MESSAGE_CHARS) { throw Error('HARNESS_CHAT_MESSAGE_INVALID'); }
 		if (this.activity || (this.goalActive && mode === 'act')) {
 			if (this.queue.length >= MAX_QUEUED_MESSAGES) { throw Error('HARNESS_CHAT_QUEUE_FULL'); }
-			this.queue.push({ id: randomBytes(6).toString('hex'), text: redactSecrets(body), mode, attachments });
+			this.queue.push({ id: randomBytes(6).toString('hex'), text: redactSecrets(request), mode, attachments });
 			this.emit();
 			return;
 		}
@@ -862,30 +865,54 @@ export class HarnessChatSession {
 		// Every failure after the activity starts, including storage, must end in `finally` and clear it.
 		try {
 			await this.persist();
-			await this.refreshContext();
-			if (!this.context) { throw Error('HARNESS_CHAT_CONTEXT_UNAVAILABLE'); }
-			if (this.decisions) { projectMemory = decisionsPrompt(await this.decisions.relevant(body.match(/(?:[\w.-]+[\/\\])+[\w.-]+/g) ?? [], body)); }
+			const files = body.match(/(?:[\w.-]+[\/\\])+[\w.-]+/g) ?? [];
 			// `/skill` already attached its guidance: no automatic selection this turn, but the mandatory rules still travel.
 			const explicit = !!attachments.context?.includes('<skill ');
-			const selection = await this.runtime.skills?.({ request: body, files: body.match(/(?:[\w.-]+[\/\\])+[\w.-]+/g) ?? [], mode, explicit });
+			const [, memory, selection] = await Promise.all([
+				this.refreshContext(),
+				this.decisions?.relevant(files, body),
+				this.runtime.skills?.({ request: body, files, mode, explicit }),
+			]);
+			const context = this.context;
+			if (!context) { throw Error('HARNESS_CHAT_CONTEXT_UNAVAILABLE'); }
+			if (memory) { projectMemory = decisionsPrompt(memory); }
 			engineering = omitSkillBlocks(selection?.context ?? '', attachments.context ?? '');
 			this.skillSelection = selection?.trace ?? [];
 			if (controller.signal.aborted) { throw Error('HARNESS_CANCELLED_BEFORE_START'); }
+			const runDirect = async (task: string, announcedFiles?: readonly string[]): Promise<void> => {
+				const scope = announcedFiles?.length ? '\n\nAnnounced scope (the IDE holds the run for review when it changes other files or sensitive ones): ' + announcedFiles.join(', ') : '';
+				const request = buildDirectInstruction(this.conversation.messages.slice(0, turnLength), context) + scope;
+				const instruction = explicitEdit ? withAttachments(request, engineering) : attached(request, engineering);
+				await this.preflightOnce(provider);
+				if (controller.signal.aborted) { throw Error('HARNESS_CANCELLED_BEFORE_START'); }
+				this.finish();
+				await this.execute(directPlan(redactSecrets(task), announcedFiles), provider, instruction);
+			};
+			this.routing = undefined;
+			const writerBlocked = mode === 'act' ? this.writerBlockedReason(context.writer) : undefined;
+			if (explicitEdit) {
+				if (writerBlocked) {
+					this.conversation.messages.push(chatMessage('notice', writerBlocked, { tone: 'error', provider }));
+					return;
+				}
+				this.routing = { route: 'edit', reasons: [this.t('lo pediste con /editar')] };
+				await runDirect(body);
+				return;
+			}
 			// Act (JUN-001): the assistant reads the request first, read-only, and decides; the Harness then distributes the
 			// decision (answer, direct writer, goal engine). In Ask, or where no writer can run, the turn only converses.
-			const decides = mode === 'act' && !this.writerBlockedReason(this.context.writer);
-			this.routing = undefined;
+			const decides = mode === 'act' && !writerBlocked;
 			const routeContext = decides ? '\n\n' + await this.lolaContext(body) + ROUTE_CONTRACT : '';
 			const current = latestPlanMessage(this.conversation.messages)?.plan;
 			const userMessageId = this.conversation.messages.at(-1)!.id;
-			const full = buildConversationInstruction(this.conversation.messages, this.context, current, this.conversation.memory);
+			const full = buildConversationInstruction(this.conversation.messages, context, current, this.conversation.memory);
 			// A persistent native session already holds the rules and the history it received: send only what is newer.
 			const native = await this.transportState(provider);
-			const delta = native?.native && native.lastInputRef ? buildConversationDelta(this.conversation.messages, this.context, native.lastInputRef, current) : undefined;
+			const delta = native?.native && native.lastInputRef ? buildConversationDelta(this.conversation.messages, context, native.lastInputRef, current) : undefined;
 			const skillKey = provider + ':' + this.conversation.conversationId;
 			const previousMemory = this.deliveredDecisions.get(skillKey);
 			const memoryDelta = delta && previousMemory === projectMemory ? '' : projectMemory || (previousMemory ? '\nProject memory snapshot is now empty. Earlier project memory snapshots are no longer current.\n' : '');
-			const fitted = fitEngineeringContext(engineering, promptBudget(this.context) - Buffer.byteLength(delta ?? full) - Buffer.byteLength(attachments.context ?? '') - 4);
+			const fitted = fitEngineeringContext(engineering, promptBudget(context) - Buffer.byteLength(delta ?? full) - Buffer.byteLength(attachments.context ?? '') - 4);
 			const freshInstruction = attached(full, engineering);
 			const reused = !!delta && this.deliveredSkills.get(skillKey) === fitted;
 			const instruction = withAttachments((delta ?? full) + routeContext, reused ? '' : fitted, memoryDelta);
@@ -928,11 +955,7 @@ export class HarnessChatSession {
 			if (decision.route === 'answer') { return; }
 			if (decision.route === 'goal' && this.runtime.startGoal && await this.startGoal(task, provider, decision)) { return; }
 			// The writer gets the user's request, not the assistant's prose; the announced scope is what the run is held to.
-			const scope = decision.files?.length ? '\n\nAnnounced scope (the IDE holds the run for review when it changes other files or sensitive ones): ' + decision.files.join(', ') : '';
-			const writerInstruction = attached(buildDirectInstruction(this.conversation.messages.slice(0, turnLength), this.context) + scope, engineering);
-			await this.preflightOnce(provider);
-			this.finish();
-			await this.execute(directPlan(task, decision.files), provider, writerInstruction);
+			await runDirect(task, decision.files);
 		} catch (error) {
 			this.conversation.messages.push(this.errorMessage(error, { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
 		} finally {

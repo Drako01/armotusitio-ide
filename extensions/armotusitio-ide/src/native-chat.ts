@@ -355,6 +355,7 @@ function withUserHistory(preamble: string, messages: readonly ChatMessage[], con
 
 /** Ask only converses; Act runs the request directly as a writer. */
 export type ChatMode = 'ask' | 'act';
+export const DIRECT_EDIT_COMMAND = /^\/editar(?=\s|$)/i;
 
 /** A direct run ("Actuar") has no reviewed plan. Version 0 never collides with a proposed plan, whose versions start at 1. */
 export const DIRECT_PLAN_VERSION = 0;

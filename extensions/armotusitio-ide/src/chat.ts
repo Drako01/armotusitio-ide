@@ -9,7 +9,7 @@ const CHAT_PROVIDER_CHOICES = [...CHAT_PROVIDERS, 'codex+claude'] as const;
 import * as path from 'node:path';
 import * as fs from 'node:fs/promises';
 import { randomBytes, createHash } from 'node:crypto';
-import { ChatStore, harnessErrorCode, MAX_USER_MESSAGE_CHARS, type ChatMode } from './native-chat.ts';
+import { ChatStore, DIRECT_EDIT_COMMAND, harnessErrorCode, MAX_USER_MESSAGE_CHARS, type ChatMode } from './native-chat.ts';
 import { HarnessChatSession, describeFailure, chatActivityItems, type ChatSnapshot, type HarnessChatSession as ChatSession } from './native-chat-session.ts';
 import type { ActivityFeed } from './native-activity-feed.ts';
 import type { ContextIndex, ContextSymbol } from './context-index-types.ts';
@@ -693,6 +693,11 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 			if (action === 'send' && typeof message.text === 'string') {
 				const text = message.text.trim();
 				if (!text) { return; }
+				const directEdit = DIRECT_EDIT_COMMAND.test(text);
+				if (directEdit && !text.replace(DIRECT_EDIT_COMMAND, '').trim()) {
+					await session.note(t('Uso: /editar PEDIDO'));
+					return;
+				}
 				if (text.length > MAX_USER_MESSAGE_CHARS) {
 					await session.note(t('El mensaje tiene {0} caracteres y el m\u00e1ximo es {1}: sobran {2}. Guard\u00e1 el detalle en un archivo del proyecto y mencion\u00e1 su ruta.', String(text.length), String(MAX_USER_MESSAGE_CHARS), String(text.length - MAX_USER_MESSAGE_CHARS)), 'error');
 					return;
@@ -710,7 +715,7 @@ function registerChat(context: any, controller: any, projects: any, mcp: any, vs
 					await sendTurn(text, { context: uploadsContext(uploads), notice, ...(images.length ? { images } : {}) });
 					return;
 				}
-				if (text.startsWith('/')) {
+				if (text.startsWith('/') && !directEdit) {
 					const source = new vscode.CancellationTokenSource();
 					// A four-backtick fence keeps triple backticks inside command output inert.
 					try {
