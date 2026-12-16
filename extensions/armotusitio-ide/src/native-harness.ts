@@ -5,6 +5,7 @@
 /* Native, project-independent Harness service owned by ArmoTuSitio IDE. */
 import { processAlive, writeFileDurable } from './native-durable-fs.ts';
 import * as fs from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
 import { createHash, randomUUID } from 'node:crypto';
@@ -30,6 +31,9 @@ const MAX_STATE_BYTES = 2 * 1024 * 1024;
 const MAX_MS = 10 * 60 * 1000;
 // Per-user cache directories (paths, never secrets) let Go, npm and Composer toolchains run on every OS.
 const ENV_KEYS = ['PATH', 'Path', 'PATHEXT', 'SystemRoot', 'WINDIR', 'HOME', 'USERPROFILE', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LOCALAPPDATA', 'APPDATA', 'XDG_CACHE_HOME'];
+function gateEnvironment(): NodeJS.ProcessEnv {
+	return Object.fromEntries(ENV_KEYS.flatMap(key => process.env[key] ? [[key, process.env[key]]] : []));
+}
 function assertId(id: string): void { if (typeof id !== 'string' || !ID.test(id)) { throw Error('HARNESS_INVALID_ID'); } }
 export function nativePlanRevision(plan: Plan): string { return createHash('sha256').update(JSON.stringify(plan)).digest('hex'); }
 export function approvalDigest(plan: Plan, project: string, configuration?: string): string { return createHash('sha256').update(JSON.stringify(configuration === undefined ? [nativePlanRevision(plan), project] : [nativePlanRevision(plan), project, configuration])).digest('hex'); }
@@ -48,6 +52,30 @@ export function impactedGates(plan: Plan, changed: readonly string[]): string[] 
 		const folder = (gate.cwd ?? '.').replace(/\\/g, '/').replace(/^\.(?:\/|$)/, '').replace(/\/+$/, '');
 		return !folder || files.some(file => file === folder || file.startsWith(folder + '/'));
 	}).map(gate => gate.id);
+}
+
+/** Bring prerequisites forward with their gate, without changing the reviewed plan. */
+function scheduledGates(plan: Plan, preferred: readonly string[]): Gate[] {
+	const gates = new Map(plan.gates.map(gate => [gate.id, gate]));
+	const ordered = new Set<Gate>();
+	const visit = (id: string): void => {
+		const gate = gates.get(id);
+		if (!gate || ordered.has(gate)) { return; }
+		gate.dependsOn?.forEach(visit);
+		ordered.add(gate);
+	};
+	preferred.forEach(visit);
+	return [...ordered, ...plan.gates.filter(gate => !ordered.has(gate))];
+}
+
+export function blockedNativeGates(plan: Plan, denied: ReadonlySet<string>): Map<string, string> {
+	const blocked = new Map<string, string>();
+	for (const gate of scheduledGates(plan, plan.gates.map(gate => gate.id))) {
+		if (denied.has(gate.id)) { blocked.set(gate.id, 'HARNESS_EXEC_SURFACE_CHANGED'); continue; }
+		const dependency = gate.dependsOn?.find(id => blocked.has(id));
+		if (dependency) { blocked.set(gate.id, 'HARNESS_GATE_DEPENDENCY_BLOCKED: ' + dependency); }
+	}
+	return blocked;
 }
 export function validateNativePlan(plan: Plan): void {
 	if (!plan || plan.schemaVersion !== 1 || !Array.isArray(plan.gates) || plan.gates.length === 0 || plan.gates.length > 64) { throw Error('HARNESS_PLAN_SCHEMA'); }
@@ -74,12 +102,14 @@ export function validateNativePlan(plan: Plan): void {
  */
 export function selectNativeWave(ready: Gate[], availableCpus = adaptiveWorkerBudget(sampleHostLoad())): Gate[] {
 	if (!ready.length) { return []; }
-	if (!ready.every(g => g.parallelSafe === true)) { return ready.slice(0, 2); }
-	const maxWorkers = Math.max(1, Math.min(4, availableCpus));
+	const legacy = ready[0].parallelSafe !== true;
+	const maxWorkers = Math.max(1, Math.min(legacy ? 2 : 4, availableCpus));
 	const selected: Gate[] = [];
 	const claimed = new Set<string>();
 	for (const gate of ready) {
-		const resources = gate.resources?.length ? gate.resources : ['cwd:' + (gate.cwd || '.')];
+		if ((gate.parallelSafe !== true) !== legacy) { break; }
+		const resources = gate.resources?.length ? gate.resources.map(item => item.toLowerCase()) :
+			legacy ? [] : ['cwd:' + path.normalize(gate.cwd || '.').toLowerCase()];
 		if (resources.some(resource => claimed.has(resource))) { continue; }
 		selected.push(gate);
 		for (const resource of resources) { claimed.add(resource); }
@@ -106,6 +136,8 @@ async function contained(root: string, cwd = '.'): Promise<string> {
 export class NativeHarness {
 	private readonly project: string; private readonly storage: string;
 	private active = new Set<ChildProcess>(); private abortController?: AbortController;
+	private retryEvidence?: { taskId: string; attemptId: string; signatures: Map<string, string> };
+	private nodeDigest?: { identity: string; digest: string };
 	constructor(projectRoot: string, storageRoot: string) { this.project = projectRoot; this.storage = storageRoot; }
 	private async root(): Promise<string> { return fs.realpath(this.project); }
 	private file(id: string): string { assertId(id); return path.join(this.storage, 'tasks', `${id}.json`); }
@@ -154,7 +186,8 @@ export class NativeHarness {
 		if ((await inspectHarnessAuthority(this.project)).engine === 'project') { throw Error('HARNESS_PROJECT_AUTHORITY'); }
 		validateNativePlan(plan);
 		if (typeof title !== 'string' || !title.trim() || title.length > 300) { throw Error('HARNESS_INVALID_TITLE'); }
-		const root = await this.root(); for (const gate of plan.gates) { await contained(root, gate.cwd); }
+		const root = await this.root();
+		await Promise.all([...new Set(plan.gates.map(gate => gate.cwd))].map(cwd => contained(root, cwd)));
 		const task: Task = { schemaVersion: 1, id: randomUUID(), title, plan, revision: nativePlanRevision(plan), createdAt: new Date().toISOString(), attempts: [] };
 		await fs.mkdir(path.join(this.storage, 'tasks'), { recursive: true });
 		await fs.writeFile(this.file(task.id), JSON.stringify(task, null, 2), { flag: 'wx', mode: 0o600 });
@@ -247,14 +280,56 @@ export class NativeHarness {
 		const gates = last.results.filter(result => result.status === 'passed').map(result => result.id);
 		return gates.length ? { attemptId: last.id, gates } : null;
 	}
-	async execute(id: string, approved: string, trust: () => boolean, signal?: AbortSignal, borrowedFence?: SharedExecutionFence, options: { resume?: boolean; onProgress?: (results: Task['attempts'][number]['results']) => void } = {}): Promise<Task> {
+	/** Only an explicitly declared, dependency-free Node syntax check qualifies for automatic reuse. */
+	private async syntaxSignatures(root: string, plan: Plan, approved: string): Promise<Map<string, string>> {
+		const signatures = new Map<string, string>();
+		if (!plan.inputs?.length) { return signatures; }
+		let toolDigest: Promise<string> | undefined;
+		const toolchain = async (): Promise<string> => {
+			const tool = await resolveNativeCommand('node', []);
+			const identityOf = async () => {
+				const info = await fs.stat(tool.executable, { bigint: true });
+				return [tool.executable, info.dev, info.ino, info.size, info.mtimeNs, info.ctimeNs].join('\0');
+			};
+			const identity = await identityOf();
+			if (this.nodeDigest?.identity !== identity) {
+				const hash = createHash('sha256');
+				for await (const chunk of createReadStream(tool.executable)) { hash.update(chunk); }
+				if (identity !== await identityOf()) { throw Error('HARNESS_EXECUTABLE_CHANGED'); }
+				this.nodeDigest = { identity, digest: hash.digest('hex') };
+			}
+			return JSON.stringify([identity, tool.embeddedNode, this.nodeDigest.digest, gateEnvironment()]);
+		};
+		await Promise.all(plan.gates.map(async gate => {
+			const [flag, file] = gate.args;
+			if (gate.executable !== 'node' || gate.args.length !== 2 || flag !== '--check' ||
+				!/[.]([cm]js)$/.test(file) || file.startsWith('-') || path.isAbsolute(file) || gate.sandbox || gate.dependsOn?.length) { return; }
+			try {
+				const cwd = await contained(root, gate.cwd);
+				const relative = path.relative(root, path.resolve(cwd, file)).split(path.sep).join('/');
+				if (!plan.inputs!.includes(relative)) { return; }
+				const [input, tool] = await Promise.all([fingerprintEvidence(root, approved, [relative]), toolDigest ??= toolchain()]);
+				signatures.set(gate.id, createHash('sha256').update(JSON.stringify([tool, cwd, evidenceKey(input)])).digest('hex'));
+			} catch { /* Any unavailable input or runtime makes the gate a cache miss. */ }
+		}));
+		return signatures;
+	}
+	async execute(id: string, approved: string, trust: () => boolean, signal?: AbortSignal, borrowedFence?: SharedExecutionFence, options: {
+		resume?: boolean;
+		reuseSyntaxChecks?: boolean;
+		preferred?: readonly string[];
+		denied?: ReadonlySet<string>;
+		onProgress?: (results: GateResult[]) => void;
+	} = {}): Promise<Task> {
 		if (!trust()) { throw Error('HARNESS_UNTRUSTED_WORKSPACE'); }
 		if ((await inspectHarnessAuthority(this.project)).engine === 'project') { throw Error('HARNESS_PROJECT_AUTHORITY'); }
 		const task = await this.get(id); const root = await this.root();
 		if (signal?.aborted) { throw Error('HARNESS_CANCELLED_BEFORE_START'); }
 		if (task.attempts.some(a => a.status === 'running')) { throw Error('HARNESS_RECONCILIATION_REQUIRED'); }
 		if (this.abortController) { throw Error('HARNESS_ALREADY_RUNNING'); }
-		for (const gate of task.plan.gates) { await contained(root, gate.cwd); }
+		const blocked = blockedNativeGates(task.plan, options.denied ?? new Set());
+		const ordered = scheduledGates(task.plan, options.preferred ?? []).filter(gate => !blocked.has(gate.id));
+		await Promise.all([...new Set(ordered.map(gate => gate.cwd))].map(cwd => contained(root, cwd)));
 		if (approved !== await this.reviewDigest(task.plan)) { throw Error('HARNESS_APPROVAL_EXPIRED'); }
 		await fs.mkdir(this.storage, { recursive: true });
 		const handle = await fs.open(this.lockFile(), 'wx').catch((e: NodeJS.ErrnoException) => { if (e.code === 'EEXIST') { throw Error('HARNESS_LOCKED_REQUIRES_RECONCILIATION'); } throw e; });
@@ -284,6 +359,9 @@ export class NativeHarness {
 			const checkpoint = options.resume ? await this.resumableGates(id) : null;
 			if (options.resume && !checkpoint) { throw Error('HARNESS_RESUME_UNAVAILABLE'); }
 			const previous = checkpoint ? task.attempts.find(item => item.id === checkpoint.attemptId) : undefined;
+			const last = task.attempts.at(-1);
+			const priorEvidence = this.retryEvidence;
+			const signatures = options.reuseSyntaxChecks ? await this.syntaxSignatures(root, task.plan, approved) : new Map<string, string>();
 			await handle.writeFile(JSON.stringify({ pid: process.pid, hostname: os.hostname(), task: id, attempt: attempt.id, startedAt: attempt.startedAt }));
 			task.attempts.push(attempt); attemptStarted = true;
 			await shared.assertCurrent();
@@ -291,16 +369,30 @@ export class NativeHarness {
 			try {
 				const completed = new Set<string>();
 				for (const result of previous?.results.filter(item => checkpoint?.gates.includes(item.id)) || []) {
+					if (blocked.has(result.id)) { continue; }
 					attempt.results.push({ ...result, reusedFrom: previous!.id }); completed.add(result.id);
 				}
-				if (completed.size) { options.onProgress?.(attempt.results); }
+				if (last && last.approval === approved && priorEvidence?.taskId === id && priorEvidence.attemptId === last.id) {
+					for (const result of last.results) {
+						const signature = signatures.get(result.id);
+						if (signature && priorEvidence.signatures.get(result.id) === signature && result.status === 'passed' &&
+							!completed.has(result.id) && !blocked.has(result.id)) {
+							attempt.results.push({ ...result, reusedFrom: last.id }); completed.add(result.id);
+						}
+					}
+				}
+				for (const [gateId, output] of blocked) {
+					attempt.results.push({ id: gateId, status: 'cancelled', exitCode: null, output, startedAt: attempt.startedAt, endedAt: attempt.startedAt });
+				}
+				if (blocked.size || completed.size) { await writeAtomic(this.file(id), task); }
+				if (attempt.results.length) { options.onProgress?.(attempt.results); }
 				// A bounded wave runs only independent gates. Preserve the plan order in persisted evidence.
 				// The first failed/cancelled wave stops the DAG; no dependent gate is started.
-				while (completed.size < task.plan.gates.length) {
+				while (completed.size < ordered.length) {
 					if (!trust() || controller.signal.aborted) { attempt.status = 'cancelled'; break; }
 					if (approved !== await this.reviewDigest(task.plan)) { throw Error('HARNESS_APPROVAL_EXPIRED'); }
 					if ((await inspectHarnessAuthority(root)).engine === 'project') { throw Error('HARNESS_PROJECT_AUTHORITY'); }
-					const ready = task.plan.gates.filter(g => !completed.has(g.id) && (g.dependsOn || []).every(d => completed.has(d)));
+					const ready = ordered.filter(g => !completed.has(g.id) && (g.dependsOn || []).every(d => completed.has(d)));
 					if (!ready.length) { throw Error('HARNESS_DEPENDENCY_UNRESOLVED'); }
 					await shared.assertCurrent();
 					const wave = selectNativeWave(ready);
@@ -322,7 +414,7 @@ export class NativeHarness {
 						break;
 					}
 				}
-				if (attempt.status === 'running') { attempt.status = controller.signal.aborted || !trust() ? 'cancelled' : 'passed'; }
+				if (attempt.status === 'running') { attempt.status = controller.signal.aborted || !trust() ? 'cancelled' : blocked.size ? 'failed' : 'passed'; }
 			} catch (e) { attempt.status = controller.signal.aborted ? 'cancelled' : 'failed'; throw e; }
 			finally {
 				attempt.endedAt = new Date().toISOString();
@@ -342,6 +434,11 @@ export class NativeHarness {
 				if (attempt.status === 'passed' && (controller.signal.aborted || !trust())) { attempt.status = 'cancelled'; }
 				await shared.assertCurrent();
 				await writeAtomic(this.file(id), task);
+				this.retryEvidence = undefined;
+				if (signatures.size && attempt.status !== 'cancelled' && !controller.signal.aborted && trust()) {
+					const latest = await this.syntaxSignatures(root, task.plan, await this.reviewDigest(task.plan)).catch(() => new Map<string, string>());
+					this.retryEvidence = { taskId: id, attemptId: attempt.id, signatures: new Map([...signatures].filter(([gateId, signature]) => latest.get(gateId) === signature)) };
+				}
 				terminalPersisted = true;
 			}
 			return task;
@@ -352,8 +449,7 @@ export class NativeHarness {
 		}
 	}
 	private async runGate(gate: Gate, cwd: string, signal: AbortSignal): Promise<GateResult> {
-		const startedAt = new Date().toISOString(); let env: NodeJS.ProcessEnv = {};
-		for (const k of ENV_KEYS) { if (process.env[k]) { env[k] = process.env[k]; } }
+		const startedAt = new Date().toISOString(); let env = gateEnvironment();
 		let command;
 		let scratch: string | undefined;
 		try {

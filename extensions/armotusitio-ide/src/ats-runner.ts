@@ -37,6 +37,7 @@ import { USER_MCP_TOOL_PREFIX } from './native-user-mcp.ts';
 import { DELEGATE_TOOL } from './native-agent-delegation.ts';
 import { cardSurfaces, createExecSurfaceGuard, surfaceDetail, type ExecSurfaceGuard } from './native-exec-surfaces.ts';
 import { createCommandSandbox, hostSandboxEngines, type CommandSandbox, type CommandSandboxMode } from './native-command-sandbox.ts';
+import { redactSecrets } from './native-redact.ts';
 
 export interface RunnerConfig {
 	schemaVersion: 1;
@@ -200,6 +201,8 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 	const permissions = config.permissions || deps.permissions ? await loadRunnerPermissions(config, deps) : undefined;
 	let decision = createCommandPolicy({ ...config.policy, ...(permissions ? { permissions } : {}) }).decide(value.command, args as string[], (value.cwd as string | undefined) ?? '.');
 	const audit = { at: new Date().toISOString(), command: value.command, args, cwd: value.cwd ?? '.', ...(via === 'terminal' ? { via } : {}) };
+	const commandContext = () => '\nCommand: ' + redactSecrets([value.command, ...args].join(' ')).slice(0, 300) +
+		'\nWorking directory: ' + redactSecrets(String(audit.cwd)).slice(0, 300);
 	const pending = decision.allowed === false && decision.reason === 'needs-approval' ? decision : undefined;
 	const target = decision.allowed ? decision : pending;
 	// A command whose definition (scripts, lockfile, task file) changed since the user accepted it asks, naming the files (audit P02/P05).
@@ -213,7 +216,7 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 		});
 		if (denial) {
 			await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, denied: surfaces ? 'exec-surface-changed' : 'not-approved', ...(surfaces ? { surfaces: surfaces.changes } : {}) }) + '\n').catch(() => undefined);
-			return { isError: true, text: denial };
+			return { isError: true, text: denial + commandContext() };
 		}
 		await surfaces?.accept();
 		decision = { allowed: true, executable: target.executable, cwd: target.cwd, delegate: target.delegate };
@@ -222,7 +225,7 @@ export async function handleRun(config: RunnerConfig, input: unknown, calls: num
 		// `needs-approval` was answered above; only a floor or permission denial reaches this point.
 		const reason = decision.reason === 'needs-approval' ? 'not-allowed' : decision.reason;
 		await fs.appendFile(config.logDirectory + '/commands.jsonl', JSON.stringify({ ...audit, denied: reason }) + '\n').catch(() => undefined);
-		return { isError: true, text: denialText(reason) };
+		return { isError: true, text: denialText(reason) + commandContext() };
 	}
 	// Secrets allowed for this exact command come from the keychain through the channel, only into this process.
 	// In the terminal the extension spawns the process, so it adds the secrets and redacts the output itself.

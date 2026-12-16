@@ -25,7 +25,7 @@ import type { DecisionForm } from './native-decision-form.ts';
 import type { GoalState } from './native-goal-journal.ts';
 import type { DoneItem } from './native-dod.ts';
 import type { GoalRole } from './native-roles.ts';
-import { cacheKey, treeDigest, CACHE_TTL_SECONDS, type ResultCache } from './native-result-cache.ts';
+import { selectNativeWave, type Gate } from './native-harness.ts';
 
 export interface GoalRuntimeDeps {
 	/** Project root the goal works in (the user's checkout, or the delivery worktree). */
@@ -35,7 +35,7 @@ export interface GoalRuntimeDeps {
 	/** The guarded launcher of the integration: trust, fence, lease, quota and the `ats-runner` tool server. */
 	launch(request: { provider: NativeProvider; readOnly: boolean; instruction: string; resumeSession?: string; maxTurns: number }): Promise<AgentOutcome>;
 	/** Verification gates of the project as commands; empty when the project's own Harness verifies. */
-	gates: Array<{ id: string; command: string; args: string[]; cwd: string }>;
+	gates: Gate[];
 	policy: CommandPolicyConfig;
 	/** Executable surfaces the user accepted (audit P02): a gate or metric whose definition changed is refused; nobody can be asked mid-goal. */
 	surfaces?: ExecSurfaceGuard;
@@ -46,8 +46,6 @@ export interface GoalRuntimeDeps {
 	goalId: string;
 	definitionOfDone: DoneItem[];
 	stopRequested(): 'pause' | 'stop' | undefined;
-	/** Reuses gate results whose exact inputs repeat (block I). */
-	cache?: ResultCache;
 	/** Project-relative files the user saved in the editor; cleared when a step starts (block O). */
 	userSaved?: Set<string>;
 	/** After each accepted step of a branch delivery, the orchestrator commits it. */
@@ -115,18 +113,19 @@ export function createGoalPorts(deps: GoalRuntimeDeps): GoalPorts {
 		},
 		async verify() {
 			if (!deps.gates.length) { return { status: 'skipped' as const, gates: [] }; }
-			const gates = [];
-			const tree = deps.cache ? await treeDigest(deps.root) : undefined;
-			for (const gate of deps.gates) {
-				const key = tree && cacheKey({ command: gate.command, args: gate.args, cwd: gate.cwd, tree });
-				const cached = key ? await deps.cache!.get(key) : undefined;
-				if (cached) { gates.push({ id: gate.id, status: cached.status }); continue; }
-				const started = Date.now();
-				const result = await runPolicy(gate.command, gate.args, gate.cwd);
-				const status = result.exitCode === 0 ? 'passed' as const : 'failed' as const;
-				if (key && !result.timedOut) { await deps.cache!.set(key, { status, durationMs: Date.now() - started, at: new Date().toISOString() }, CACHE_TTL_SECONDS); }
-				gates.push({ id: gate.id, status });
+			const status = new Map<string, 'passed' | 'failed'>();
+			while (status.size < deps.gates.length) {
+				const ready = deps.gates.filter(gate => !status.has(gate.id) && (gate.dependsOn ?? []).every(id => status.has(id)));
+				if (!ready.length) { throw Error('HARNESS_DEPENDENCY_UNRESOLVED'); }
+				const runnable = ready.filter(gate => {
+					if (gate.dependsOn?.some(id => status.get(id) === 'failed')) { status.set(gate.id, 'failed'); return false; }
+					return true;
+				});
+				const wave = runnable[0]?.parallelSafe === true ? selectNativeWave(runnable) : runnable.slice(0, 1);
+				const settled = await Promise.allSettled(wave.map(gate => runPolicy(gate.executable, gate.args, gate.cwd ?? '.')));
+				settled.forEach((result, index) => status.set(wave[index].id, result.status === 'fulfilled' && result.value.exitCode === 0 ? 'passed' : 'failed'));
 			}
+			const gates = deps.gates.map(gate => ({ id: gate.id, status: status.get(gate.id)! }));
 			return { status: gates.every(gate => gate.status === 'passed') ? 'passed' as const : 'failed' as const, gates };
 		},
 		...(deps.charter.metric ? {

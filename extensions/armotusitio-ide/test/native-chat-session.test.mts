@@ -68,6 +68,26 @@ test('/editar starts the guarded writer once without a provider routing call', a
 	} finally { await s.cleanup(); }
 });
 
+test('edit timing records an observed edit, provider invocations and only executed gate work', async () => {
+	const s = await session([]);
+	try {
+		const implement = s.runtime.implement;
+		s.runtime.implement = async (request, hooks, signal) => {
+			hooks.step?.({ id: 'edit', kind: 'edit', label: 'clients.ts', status: 'ok' });
+			const result = await implement(request, hooks, signal);
+			result.verification.evidence = [
+				{ gate: 'unit', kind: 'test', source: 'ide-gate', status: 'passed', startedAt: new Date(10).toISOString(), finishedAt: new Date(25).toISOString() },
+				{ gate: 'syntax', kind: 'other', source: 'cache', status: 'passed', startedAt: new Date(10).toISOString(), finishedAt: new Date(250).toISOString() }
+			];
+			return result;
+		};
+		await s.chat.send('/editar Ajustar cliente');
+		const sample = s.chat.snapshot().messages.at(-1)?.run?.timing;
+		assert.ok(sample && sample.firstEditMs !== undefined && sample.firstEditMs <= sample.wallMs);
+		assert.deepEqual([sample.providerInvocations, sample.approvals, sample.gatesRun, sample.gateWorkMs], [1, 0, 1, 15]);
+	} finally { await s.cleanup(); }
+});
+
 test('/editar stays direct when queued behind another turn', { timeout: 3000 }, async () => {
 	const s = await session([]);
 	const started = Promise.withResolvers<void>();

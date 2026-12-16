@@ -327,6 +327,57 @@ test('resource-aware gate scheduler caps concurrency and avoids shared resources
 	assert.throws(() => validateNativePlan({ schemaVersion: 1, gates: [{ id: 'bad', executable: 'node', args: [], resources: ['../secret'] }] }), /HARNESS_INVALID_RESOURCES/);
 });
 
+test('preferred gates bring their prerequisites forward and denied gates leave independent work runnable', async () => {
+	const f = await fixture();
+	try {
+		const command = ['--version'];
+		const task = await f.engine.create('Focused verification', {
+			schemaVersion: 1,
+			gates: [
+				{ id: 'full', executable: 'node', args: command, parallelSafe: true },
+				{ id: 'unit', executable: 'node', args: command, dependsOn: ['compile'], parallelSafe: true },
+				{ id: 'compile', executable: 'node', args: command, parallelSafe: true },
+				{ id: 'install', executable: 'node', args: command },
+				{ id: 'integration', executable: 'node', args: command, dependsOn: ['install'] }
+			]
+		});
+		const result = await f.engine.execute(task.id, await f.engine.reviewDigest(task.plan), () => true, undefined, undefined, {
+			preferred: ['unit'], denied: new Set(['install'])
+		});
+		const attempt = result.attempts.at(-1)!;
+		assert.equal(result.revision, task.revision);
+		assert.equal(attempt.status, 'failed');
+		assert.deepEqual(attempt.results.map(gate => [gate.id, gate.status]), [
+			['install', 'cancelled'], ['integration', 'cancelled'], ['compile', 'passed'], ['unit', 'passed'], ['full', 'passed']
+		]);
+		assert.match(attempt.results[1].output, /HARNESS_GATE_DEPENDENCY_BLOCKED: install/);
+	} finally { await f.cleanup(); }
+});
+
+test('automatic reuse covers unchanged declared syntax inputs but reruns executable scripts and changed inputs', async () => {
+	const f = await fixture();
+	try {
+		const file = path.join(f.project, 'input.mjs');
+		await fs.writeFile(file, 'export const greeting = "hola";');
+		const task = await f.engine.create('Syntax and tests', {
+			schemaVersion: 1, inputs: ['input.mjs'],
+			gates: [
+				{ id: 'syntax', executable: 'node', args: ['--check', 'input.mjs'] },
+				{ id: 'test', executable: 'node', args: ['-e', 'process.exit(1)'], dependsOn: ['syntax'] }
+			]
+		});
+		const approval = await f.engine.reviewDigest(task.plan);
+		const execute = () => f.engine.execute(task.id, approval, () => true, undefined, undefined, { reuseSyntaxChecks: true });
+		const first = (await execute()).attempts.at(-1)!;
+		const second = (await execute()).attempts.at(-1)!;
+		assert.equal(second.results[0].reusedFrom, first.id);
+		assert.equal(second.results[1].reusedFrom, undefined);
+		await fs.writeFile(file, 'export const = broken;');
+		const third = (await execute()).attempts.at(-1)!;
+		assert.deepEqual(third.results.map(gate => [gate.id, gate.status, gate.reusedFrom]), [['syntax', 'failed', undefined]]);
+	} finally { await f.cleanup(); }
+});
+
 test('resume reuses passed gates from a safe checkpoint and re-runs only the failed remainder', async () => {
 	const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'ats-resume-')));
 	try {

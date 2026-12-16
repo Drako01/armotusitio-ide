@@ -47,6 +47,29 @@ export interface GatePerformance {
 function percentile(sorted: number[], pct: number): number | null {
 	return sorted.length ? sorted[Math.max(0, Math.ceil(sorted.length * pct) - 1)] : null;
 }
+
+export interface EditFlowTiming {
+	wallMs: number;
+	firstEditMs?: number;
+	providerInvocations: number;
+	approvals: number;
+	approvalWaitMs: number;
+	gatesRun: number;
+	gateWorkMs: number;
+}
+
+export function validEditFlowTiming(value: EditFlowTiming | undefined): boolean {
+	if (value === undefined) { return true; }
+	if (!value || typeof value !== 'object') { return false; }
+	const counters = [value.wallMs, value.providerInvocations, value.approvals, value.approvalWaitMs, value.gatesRun, value.gateWorkMs];
+	return counters.every(number => Number.isSafeInteger(number) && number >= 0) &&
+		(value.firstEditMs === undefined || (Number.isSafeInteger(value.firstEditMs) && value.firstEditMs >= 0 && value.firstEditMs <= value.wallMs));
+}
+
+export function latencyPercentiles(values: readonly number[]): { samples: number; median: number | null; p95: number | null } {
+	const sorted = [...values].sort((a, b) => a - b);
+	return { samples: sorted.length, median: percentile(sorted, .5), p95: percentile(sorted, .95) };
+}
 export function summarizeGatePerformance(tasks: Task[]): GatePerformance {
 	const attempts = tasks.flatMap(task => task.attempts)
 		.filter(attempt => attempt.endedAt && attempt.status !== 'running');

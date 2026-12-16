@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { processAlive, safeStorage, withFileLock, writeDurable } from './native-durable-fs.ts';
 import type { NativeProvider } from './native-providers.ts';
 import type { RunFileChange } from './native-run-diff.ts';
+import { validEditFlowTiming, type EditFlowTiming } from './native-performance.ts';
 
 export type ChatRole = 'user' | 'assistant' | 'notice' | 'run';
 export type RunStatus = 'passed' | 'failed' | 'cancelled' | 'timeout';
@@ -30,6 +31,7 @@ export interface ChatRunSummary {
 	/** Outcome of the writer alone: when it passed, files may have changed even if verification failed. */
 	agentStatus?: RunStatus;
 	durationMs: number;
+	timing?: EditFlowTiming;
 	verification: { status: RunStatus | 'skipped'; gates: GateSummary[]; error?: string };
 	/** Classified result; absent in runs stored before it existed, which keep the earlier "applied" rule. */
 	outcome?: RunOutcome;
@@ -484,7 +486,7 @@ function validMessage(value: ChatMessage): boolean {
 		['user', 'assistant', 'notice', 'run'].includes(value.role) && typeof value.text === 'string' && value.text.length <= MAX_MESSAGE_CHARS + 16 &&
 		typeof value.at === 'string' && Number.isFinite(Date.parse(value.at)) && (value.provider === undefined || PROVIDERS.includes(value.provider)) &&
 		(value.plan === undefined || (Number.isSafeInteger(value.plan.version) && value.plan.digest === chatPlanDigest(value.plan))) &&
-		(value.run === undefined || (!!value.run && typeof value.run === 'object' && validRunOutcome(value.run.outcome) && validChatSteps(value.run.steps) && validEvidence(value.run.evidence) &&
+		(value.run === undefined || (!!value.run && typeof value.run === 'object' && validRunOutcome(value.run.outcome) && validChatSteps(value.run.steps) && validEvidence(value.run.evidence) && validEditFlowTiming(value.run.timing) &&
 			(value.run.repair === undefined || (Number.isSafeInteger(value.run.repair.attempt) && Number.isSafeInteger(value.run.repair.max) && value.run.repair.attempt >= 1 && value.run.repair.attempt <= value.run.repair.max && value.run.repair.max <= 5)) &&
 			(value.run.repairStop === undefined || (REPAIR_STOP_REASONS.includes(value.run.repairStop.reason) && Array.isArray(value.run.repairStop.failures) && value.run.repairStop.failures.length <= 64)) &&
 			(value.run.reverted === undefined || (Array.isArray(value.run.reverted) && value.run.reverted.length <= 200 && value.run.reverted.every(file => typeof file === 'string' && file.length <= 4096)))));

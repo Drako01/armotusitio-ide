@@ -36,6 +36,7 @@ import {
 } from './native-chat.ts';
 import { MAX_CORRECTIONS } from './native-orchestrator.ts';
 import { parseReview, roleInstruction, type Finding } from './native-roles.ts';
+import type { EditFlowTiming } from './native-performance.ts';
 
 /** Review findings as a Markdown list for the chat. */
 const findingList = (findings: readonly Finding[]): string => findings.slice(0, 20).map(finding => '- ' + (finding.file ? '`' + finding.file + '`: ' : '') + finding.text).join('\n');
@@ -50,6 +51,11 @@ export type { ImplementStage } from './native-chat.ts';
 
 /** Automatic continuations of a run cut by its turn budget while it was still making progress. */
 const MAX_AUTO_CONTINUATIONS = 3;
+
+type ActiveEditTiming = { started: number; values: EditFlowTiming };
+const editTiming = (started = performance.now()): ActiveEditTiming => ({
+	started, values: { wallMs: 0, providerInvocations: 0, approvals: 0, approvalWaitMs: 0, gatesRun: 0, gateWorkMs: 0 }
+});
 
 export interface ChatRunHooks {
 	/** Called once the provider process exists, so the session can cancel it. */
@@ -94,6 +100,7 @@ export interface ChatImplementOutcome {
 		evidence?: EvidenceEntry[];
 		/** Exit code and redacted output of each failed gate; memory only, used to correct and never persisted. */
 		failures?: GateFailure[];
+		taskId?: string;
 	};
 	/** Files the writer changed, measured under the execution fence before and after it ran. */
 	diff: RunDiffSummary;
@@ -105,7 +112,7 @@ export interface ChatRuntime {
 	context(): Promise<ChatProjectContext>;
 	converse(provider: NativeProvider, instruction: string, hooks: ChatRunHooks, signal: AbortSignal, transport?: TurnTransport): Promise<AgentOutcome>;
 	/** `resumeSession` continues the provider session of an earlier partial run (Claude only, structured transport). */
-	implement(request: { provider: NativeProvider; instruction: string; plan: ChatPlan; verificationRevision?: string; resumeSession?: string; transport?: TurnTransport; failedFirst?: readonly string[] }, hooks: ChatImplementHooks, signal: AbortSignal): Promise<ChatImplementOutcome>;
+	implement(request: { provider: NativeProvider; instruction: string; plan: ChatPlan; verificationRevision?: string; resumeSession?: string; transport?: TurnTransport; failedFirst?: readonly string[]; verificationTaskId?: string }, hooks: ChatImplementHooks, signal: AbortSignal): Promise<ChatImplementOutcome>;
 	/** Native transport state of `provider` for this conversation; absent or `native: false` means the structured transport. */
 	transport?(provider: NativeProvider, conversationId: string): Promise<TransportState>;
 	/** Fork the native session of `conversationId` into `newConversationId` (the original stays untouched). */
@@ -818,6 +825,7 @@ export class HarnessChatSession {
 	 * it goes through the same guarded writer pipeline (fence, lease, diff, verification) as an approved plan.
 	 */
 	async send(input: string, mode: ChatMode = 'ask', attachments: SendAttachments = {}): Promise<void> {
+		const timing = editTiming();
 		// In-memory images ride along only where a native conversation can take them; every attachment is also a project file
 		// named in `attachments.context`, so Act runs and other transports open it with their own file tools.
 		const request = typeof input === 'string' ? input.trim() : '';
@@ -861,7 +869,7 @@ export class HarnessChatSession {
 		this.activity = { kind: 'thinking', provider, startedAt: new Date().toISOString(), observedBytes: 0 };
 		this.conversation.pending = [{ kind: 'thinking', startedAt: this.activity.startedAt, pid: process.pid }];
 		const controller = new AbortController();
-		const hooks = this.hooks(() => controller.abort());
+		const hooks = this.hooks(() => controller.abort(), timing);
 		// Every failure after the activity starts, including storage, must end in `finally` and clear it.
 		try {
 			await this.persist();
@@ -886,7 +894,7 @@ export class HarnessChatSession {
 				await this.preflightOnce(provider);
 				if (controller.signal.aborted) { throw Error('HARNESS_CANCELLED_BEFORE_START'); }
 				this.finish();
-				await this.execute(directPlan(redactSecrets(task), announcedFiles), provider, instruction);
+				await this.execute(directPlan(redactSecrets(task), announcedFiles), provider, instruction, { timing });
 			};
 			this.routing = undefined;
 			const writerBlocked = mode === 'act' ? this.writerBlockedReason(context.writer) : undefined;
@@ -920,6 +928,7 @@ export class HarnessChatSession {
 				? { conversationId: this.conversation.conversationId!, inputRef: userMessageId, ...(delta ? { fresh: freshInstruction } : {}), ...(attachments.images?.length ? { images: attachments.images } : {}) }
 				: undefined;
 			if (controller.signal.aborted) { throw Error('HARNESS_CANCELLED_BEFORE_START'); }
+			timing.values.providerInvocations++;
 			const outcome = await this.runtime.converse(provider, instruction, hooks, controller.signal, transport);
 			this.noteUsage(provider, outcome.usage, outcome.firstTokenMs);
 			await this.noteQuota(provider, outcome.quota);
@@ -932,7 +941,7 @@ export class HarnessChatSession {
 				if (outcome.status !== 'cancelled') { this.suspend([{ text: body, mode, attachments: hasAttachments(attachments) }], 'previous-failed'); }
 				return;
 			}
-			const decided = decides ? await this.decide(provider, instruction, outcome.output, hooks, controller.signal) : undefined;
+			const decided = decides ? await this.decide(provider, instruction, outcome.output, hooks, controller.signal, timing) : undefined;
 			const decision = decided?.form;
 			const extracted = extractChatPlan(decides ? withoutRouteBlock(outcome.output) : outcome.output, Math.max(current?.version ?? 0, this.conversation.memory?.lastPlanVersion ?? 0) + 1);
 			// A confirmed, unchanged plan keeps its version so the approval refers to what the user already reviewed.
@@ -992,7 +1001,7 @@ export class HarnessChatSession {
 	 * user and continuations of open tasks of this conversation; R4 asks the other assistant for an independent opinion
 	 * on forms with impact and runs nothing when they disagree on a critical field.
 	 */
-	private async decide(provider: NativeProvider, instruction: string, output: string, hooks: ChatRunHooks, signal: AbortSignal): Promise<{ form?: DecisionForm; rung: DecisionRung; errors?: string[]; secondOpinion?: SecondOpinion; notified?: boolean }> {
+	private async decide(provider: NativeProvider, instruction: string, output: string, hooks: ChatRunHooks, signal: AbortSignal, timing: ActiveEditTiming): Promise<{ form?: DecisionForm; rung: DecisionRung; errors?: string[]; secondOpinion?: SecondOpinion; notified?: boolean }> {
 		const first = parseDecisionForm(output);
 		const lola = this.runtime.lola;
 		if (!lola) { return first.form ? { form: first.form, rung: 'first' } : { rung: 'none', errors: first.errors }; }
@@ -1001,6 +1010,7 @@ export class HarnessChatSession {
 		const other: NativeProvider = provider === 'claude' ? 'codex' : 'claude';
 		const ask = async (who: NativeProvider, text: string): Promise<string | undefined> => {
 			if (signal.aborted) { return undefined; }
+			timing.values.providerInvocations++;
 			const outcome = await this.runtime.converse(who, text, hooks, signal).catch(() => undefined);
 			return outcome?.status === 'passed' ? outcome.output : undefined;
 		};
@@ -1310,7 +1320,7 @@ export class HarnessChatSession {
 	}
 
 	/** Run an approved plan (fresh or continued) and record its classified outcome. Callers checked approvability. */
-	private async execute(plan: ChatPlan, provider: NativeProvider, instruction: string, options: { resumeSession?: string; continued?: boolean } = {}): Promise<void> {
+	private async execute(plan: ChatPlan, provider: NativeProvider, instruction: string, options: { resumeSession?: string; continued?: boolean; timing?: ActiveEditTiming } = {}): Promise<void> {
 		const context = this.context!;
 		const controller = new AbortController();
 		this.activity = { kind: 'executing', provider, startedAt: new Date().toISOString(), observedBytes: 0, stage: 'preparing', planVersion: plan.version, gates: context.verification?.gates.map(gate => ({ id: gate.id, status: 'pending' as const })) ?? [] };
@@ -1319,7 +1329,9 @@ export class HarnessChatSession {
 		if (this.conversation.collaboration) { delete this.conversation.collaboration.pendingReview; }
 		this.turnOk = false;
 		const started = Date.now();
-		const runHooks = this.hooks(() => controller.abort());
+		const timing = options.timing ?? editTiming();
+		let finalRun: ChatRunSummary | undefined;
+		const runHooks = this.hooks(() => controller.abort(), timing);
 		try {
 			await this.persist();
 			const hooks: ChatImplementHooks = {
@@ -1337,6 +1349,7 @@ export class HarnessChatSession {
 			// failure, and only for failures a code change can fix. The task's approvals stay valid across corrections (JUN-005).
 			type RunRequest = { instruction: string; resumeSession?: string; continued?: boolean; repair?: { attempt: number; max: number }; failedFirst?: readonly string[] };
 			const passedGates = new Set<string>();
+			let verificationTaskId: string | undefined;
 			// What the task changed, for corrections and the reviewer's diff: a file created in one run stays "added" after later edits.
 			const changes = new Map<string, RunFileChange>();
 			const runAndRepair = async (first: RunRequest): Promise<void> => {
@@ -1348,7 +1361,9 @@ export class HarnessChatSession {
 					// A native writer turn continues the conversation's session; everything up to the latest message is in its input.
 					const native = !request.resumeSession && (await this.transportState(provider))?.native;
 					const transport: TurnTransport | undefined = native ? { conversationId: this.conversation.conversationId!, inputRef: this.conversation.messages.at(-1)?.id } : undefined;
-					const result = await this.runtime.implement({ provider, instruction: request.instruction, plan, verificationRevision: context.verification?.revision, ...(request.failedFirst ? { failedFirst: request.failedFirst } : {}), ...(request.resumeSession ? { resumeSession: request.resumeSession } : {}), ...(transport ? { transport } : {}) }, hooks, controller.signal);
+					timing.values.providerInvocations++;
+					const result = await this.runtime.implement({ provider, instruction: request.instruction, plan, verificationRevision: context.verification?.revision, verificationTaskId, ...(request.failedFirst ? { failedFirst: request.failedFirst } : {}), ...(request.resumeSession ? { resumeSession: request.resumeSession } : {}), ...(transport ? { transport } : {}) }, hooks, controller.signal);
+					verificationTaskId = result.verification.taskId;
 					this.noteUsage(provider, result.agent.usage, result.agent.firstTokenMs);
 					await this.noteQuota(provider, result.agent.quota);
 					const sessionId = result.agent.sessionId ?? transport?.conversationId;
@@ -1366,6 +1381,11 @@ export class HarnessChatSession {
 					const steps = this.activity?.steps?.length ? summarizeSteps(this.activity.steps) : undefined;
 					// Gate outputs stay in memory for the correction; the history keeps statuses and the evidence ledger only.
 					const { status: verificationStatus, gates, error, evidence } = result.verification;
+					for (const entry of evidence ?? []) {
+						if (entry.source === 'cache' || !entry.startedAt || !entry.finishedAt) { continue; }
+						const elapsed = Date.parse(entry.finishedAt) - Date.parse(entry.startedAt);
+						if (Number.isFinite(elapsed) && elapsed >= 0) { timing.values.gatesRun++; timing.values.gateWorkMs += elapsed; }
+					}
 					const verification = { status: verificationStatus, gates, ...(error ? { error } : {}) };
 					this.conversation.messages.push(chatMessage('run', result.agent.output.trim() || this.t('El agente no devolvi\u00f3 un informe.'), {
 						provider, tone: outcome.kind === 'failed' || outcome.kind === 'blocked' ? 'error' : 'info',
@@ -1376,6 +1396,7 @@ export class HarnessChatSession {
 							...(stop ? { repairStop: { reason: stop, failures: failures.map(item => ({ gate: item.id, failure: item.failure })) } } : {})
 						}
 					}));
+					finalRun = this.conversation.messages.at(-1)?.run;
 					// A run cut by its turn budget after real progress goes on by itself, bounded, instead of waiting for "Continuar".
 					if (outcome.kind === 'partial' && outcome.reason === 'max-turns' && result.diff.count > 0 && continuations < MAX_AUTO_CONTINUATIONS && !controller.signal.aborted) {
 						continuations++;
@@ -1407,7 +1428,7 @@ export class HarnessChatSession {
 			for (let round = 0; this.turnOk && changes.size && (collaborative ? this.runtime.reviewWith : this.runtime.review) && !controller.signal.aborted; round++) {
 				hooks.stage('reviewing');
 				const evidence = this.conversation.messages.findLast(message => message.run?.planVersion === plan.version)?.run?.verification.gates;
-				const blocking = await this.independentReview(plan, provider, { available: true, files: [...changes.values()], count: changes.size }, controller.signal, collaborative ? evidence ?? [] : undefined);
+				const blocking = await this.independentReview(plan, provider, { available: true, files: [...changes.values()], count: changes.size }, controller.signal, collaborative ? evidence ?? [] : undefined, timing);
 				if (!blocking.length || controller.signal.aborted) { break; }
 				const findings = findingSignature(blocking);
 				if (collaborative && findings === previousFindings) {
@@ -1432,6 +1453,10 @@ export class HarnessChatSession {
 		} catch (error) {
 			this.conversation.messages.push(this.errorMessage(error, { tone: cancelledBeforeStart(error) ? 'info' : 'error', provider }));
 		} finally {
+			if (finalRun) {
+				timing.values.wallMs = Math.round(performance.now() - timing.started);
+				finalRun.timing = timing.values;
+			}
 			this.finish();
 			await this.persist();
 			await this.drainQueue(controller.signal.aborted);
@@ -1460,16 +1485,19 @@ export class HarnessChatSession {
 	 * One independent review round; returns its blocking findings. A review that cannot run or answers without a valid
 	 * `harness-review` block is reported as not done, never as approved, and does not block the verified change.
 	 */
-	private async independentReview(plan: ChatPlan, provider: NativeProvider, diff: RunDiffSummary, signal: AbortSignal, evidence?: readonly GateSummary[]): Promise<Finding[]> {
+	private async independentReview(plan: ChatPlan, provider: NativeProvider, diff: RunDiffSummary, signal: AbortSignal, evidence?: readonly GateSummary[], timing?: ActiveEditTiming): Promise<Finding[]> {
 		const instruction = buildReviewInstruction(plan, diff.files.map(file => file.path), roleInstruction('reviewer'), evidence);
-		if (evidence) { return this.collaborativeReview(plan, diff, instruction, signal); }
+		if (evidence) { return this.collaborativeReview(plan, diff, instruction, signal, timing); }
 		let avoid = provider;
 		let result: Awaited<ReturnType<NonNullable<ChatRuntime['review']>>> | undefined;
 		let review: ReturnType<typeof parseReview> | undefined;
 		let failure: string | undefined;
 		// A reviewer that cannot run or answers without a valid block hands the review to the other provider once.
 		for (let attempt = 0; attempt < 2 && !review && !signal.aborted; attempt++) {
-			try { result = await this.runtime.review!(avoid, instruction, diff, signal); }
+			try {
+				if (timing) { timing.values.providerInvocations++; }
+				result = await this.runtime.review!(avoid, instruction, diff, signal);
+			}
 			catch (error) { failure = harnessErrorCode(error); continue; }
 			review = result.status === 'passed' ? parseReview(result.output) : undefined;
 			if (!review && result.provider === avoid) { break; }
@@ -1499,13 +1527,16 @@ export class HarnessChatSession {
 	 * Claude's review in "Codex + Claude". Nothing replaces it: a missing CLI, a signed-out account, an exhausted quota or an
 	 * invalid answer is named, Codex's verified work stays as it is, and the review alone can be retried later.
 	 */
-	private async collaborativeReview(plan: ChatPlan, diff: RunDiffSummary, instruction: string, signal: AbortSignal): Promise<Finding[]> {
+	private async collaborativeReview(plan: ChatPlan, diff: RunDiffSummary, instruction: string, signal: AbortSignal, timing?: ActiveEditTiming): Promise<Finding[]> {
 		const reviewer = COLLABORATION.reviewer;
 		const collaboration = this.conversation.collaboration!;
 		const pending = { plan: structuredClone(plan), files: diff.files.map(file => ({ ...file })) };
 		let result: ReviewTurn | undefined;
 		let reason: string | undefined;
-		try { result = await this.runtime.reviewWith!(reviewer, instruction, diff, signal); }
+		try {
+			if (timing) { timing.values.providerInvocations++; }
+			result = await this.runtime.reviewWith!(reviewer, instruction, diff, signal);
+		}
 		catch (error) { reason = harnessErrorCode(error); }
 		const review = result?.status === 'passed' ? parseReview(result.output) : undefined;
 		if (!review) {
@@ -1577,7 +1608,7 @@ export class HarnessChatSession {
 	}
 
 	/** Cancellation requested before the provider process exists is applied as soon as it starts. */
-	private hooks(onCancel?: () => void): ChatRunHooks {
+	private hooks(onCancel?: () => void, timing?: ActiveEditTiming): ChatRunHooks {
 		let cancelProcess: (() => void) | undefined;
 		let requested = false;
 		this.cancelActive = () => {
@@ -1595,13 +1626,22 @@ export class HarnessChatSession {
 			progress: observedBytes => { if (this.activity) { this.activity.observedBytes = observedBytes; this.emit(); } },
 			message: text => { if (this.activity) { this.activity.partial = text.length > 8000 ? text.slice(-8000) : text; this.emit(); } },
 			step: step => {
+				if (timing && step.kind === 'edit' && step.status === 'ok') {
+					timing.values.firstEditMs ??= Math.round(performance.now() - timing.started);
+				}
 				if (!this.activity) { return; }
 				// The agent's task list is shown as a checklist, not as one more line of the timeline.
 				if (step.todos) { this.activity.todos = step.todos; }
 				else { this.activity.steps = upsertStep(this.activity.steps ?? [], step); }
 				this.emit();
 			},
-			approval: request => this.requestApproval(request),
+			approval: async request => {
+				if (!timing) { return this.requestApproval(request); }
+				const started = performance.now();
+				timing.values.approvals++;
+				try { return await this.requestApproval(request); }
+				finally { timing.values.approvalWaitMs += Math.round(performance.now() - started); }
+			},
 			question: questions => this.requestQuestion(questions),
 			notice: notice => {
 				// Only what changes the user's picture is shown: a provider session that had to start over.
