@@ -83,6 +83,7 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 		// Lola's memory and rules (master plan L0-L2): the ledger and the decision log live in the project's Harness storage.
 		const lolaStorage = async (): Promise<string> => metricsDirectory(await rootOf());
 		const notebook = new LolaNotebook(lolaStorage);
+		let localShadowPending = false;
 		const lola: LolaPorts = {
 			notebook,
 			ledger: new TaskLedger(lolaStorage), log: new RouteDecisionLog(lolaStorage),
@@ -91,12 +92,18 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 			memory: async request => settings.learning() ? { preferences: await notebook.approvedPreferences(), examples: await notebook.similar(request) } : { preferences: [], examples: [] },
 			learned: async event => {
 				if (!settings.learning()) { return; }
-				const shadow = RouteClassifier.train((await notebook.read()).examples).predict(event.request).route;
-				// A4: Lola's own local model guesses in shadow too, only when the user serves one on this machine.
+				const projectNotebook = new LolaNotebook(await lolaStorage());
+				const shadow = RouteClassifier.train((await projectNotebook.read()).examples).predict(event.request).route;
+				const example = await projectNotebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}) });
 				const configured = settings.localModel();
 				const endpoint = localModelEndpoint(configured.url, configured.model);
-				const local = endpoint ? (await askLocalModel(endpoint, event.request))?.route : undefined;
-				await notebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}), ...(local ? { local } : {}) });
+				if (!endpoint || localShadowPending) { return; }
+				localShadowPending = true;
+				// A shadow prediction can complete after the task has started or its outcome has been saved.
+				void askLocalModel(endpoint, event.request).then(answer => {
+					if (answer) { return projectNotebook.recordLocalGuess(example.id, answer.route); }
+					return undefined;
+				}).catch(() => undefined).finally(() => { localShadowPending = false; });
 			},
 			ownRoute: async request => {
 				if (!settings.learning()) { return undefined; }
