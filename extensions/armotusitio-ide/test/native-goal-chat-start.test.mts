@@ -34,7 +34,7 @@ function host(root: string, mcp: { enabled(): boolean; client: { tools(): Promis
 		launchAgent: async () => { throw Error('HARNESS_TEST_NO_AGENT'); },
 		approvalCard: () => async () => 'deny',
 		deliveryGitTool: () => async () => ({ isError: true, text: 'DENIED: test' }),
-		execSurfaceGuard: () => ({ check: async () => undefined })
+		execSurfaceGuard: () => ({ check: async () => undefined, checkBatch: async commands => commands.map(() => undefined) })
 	};
 	return { folder, prompts, deps, dispose: () => context.subscriptions.forEach(item => item.dispose()) };
 }

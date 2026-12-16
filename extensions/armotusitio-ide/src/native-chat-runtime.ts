@@ -341,7 +341,7 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 							const preferred = [...(failedFirst ?? []), ...impacted.filter(id => scoped.has(id)), ...impacted];
 							const previous = verificationTaskId && verification.inputs?.length ? await engine.get(verificationTaskId).catch(() => undefined) : undefined;
 							const task = previous && previous.revision === verificationRevision ? previous : await engine.create('Chat: ' + plan.title.slice(0, 280), verification);
-							taskId = task.id;
+							if (verification.inputs?.length) { taskId = task.id; }
 							executions.running.set(folder.uri.toString(), { engine, taskId: task.id }); controller.refresh();
 							// The engine reports each persisted wave: the card advances as gates finish, without polling the ledger.
 							const finished = await engine.execute(task.id, await engine.reviewDigest(verification), () => authorized(folder), signal, fence, {
@@ -370,7 +370,7 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 				}).finally(() => server?.dispose());
 				// No gate configured or detected: the ledger says so explicitly instead of staying silent (J-16).
 				if (!verification && agent.status === 'passed') { evidence = [{ gate: 'verification', kind: 'other', status: 'skipped', source: 'ide-gate', reason: 'no verification gates configured or detected for this project' }]; }
-				return { agent, diff, verification: { status: verificationStatus, gates, evidence, failures, taskId, ...(verificationError ? { error: verificationError } : {}) } };
+				return { agent, diff, verification: { status: verificationStatus, gates, evidence, failures, ...(taskId ? { taskId } : {}), ...(verificationError ? { error: verificationError } : {}) } };
 			}
 		};
 	};

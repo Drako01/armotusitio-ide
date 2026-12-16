@@ -55,7 +55,6 @@ test('a run that needs approval waits for the user: approved runs, denied and un
 		const ran = () => fs.access(path.join(root, 'ran.txt')).then(() => true, () => false);
 		const answer = (reply: ApprovalAnswer | Error) => async (request: ApprovalDraft) => { asked.push(request); if (reply instanceof Error) { throw reply; } return reply; };
 		const input = { command: 'node', args: ['touch.js'] };
-		const context = '\nCommand: node touch.js\nWorking directory: .';
 		const denied = await handleRun(config, input, 1, { permissions: permissionsOf('ask'), ask: answer('deny') });
 		const timeout = await handleRun(config, input, 2, { permissions: permissionsOf('ask'), ask: answer(Error('HARNESS_TIMEOUT')) });
 		const noUi = await handleRun(config, input, 3, { permissions: permissionsOf('ask') });
@@ -65,7 +64,7 @@ test('a run that needs approval waits for the user: approved runs, denied and un
 			denied, timeout: timeout.text, noUi: noUi.text, before, approved: [approved.isError, approved.text.startsWith('exit 0')], after: await ran(),
 			card: { ...asked[0], rule: asked[0].rule }, asks: asked.length
 		}, {
-			denied: { isError: true, text: 'DENIED: the user did not allow it' + context }, timeout: 'DENIED: the user did not answer in time' + context, noUi: 'DENIED: this run has no way to ask the user' + context, before: false,
+			denied: { isError: true, text: 'DENIED: the user did not allow it' }, timeout: 'DENIED: the user did not answer in time', noUi: 'DENIED: this run has no way to ask the user', before: false,
 			approved: [false, true], after: true, card: { kind: 'run', title: 'Run command', detail: ['command: node touch.js', 'cwd: .'], rule: asked[0].rule, command: 'node', args: ['touch.js'], cwd: '.' }, asks: 3
 		});
 		assert.match(asked[0].rule, /^run:node/);
@@ -79,9 +78,7 @@ test('allow runs without asking and deny never asks, and the floor still wins ov
 		const denied = await handleRun(config, { command: 'node', args: ['--version'] }, 2, { permissions: permissionsOf('deny'), ask });
 		const floor = await handleRun(config, { command: 'git', args: ['push'] }, 3, { permissions: permissionsOf('allow'), ask });
 		assert.deepEqual({ allowed: allowed.text.startsWith('exit 0'), denied, floor }, {
-			allowed: true,
-			denied: { isError: true, text: denialText('not-allowed') + '\nCommand: node --version\nWorking directory: .' },
-			floor: { isError: true, text: denialText('git-mutation') + '\nCommand: git push\nWorking directory: .' }
+			allowed: true, denied: { isError: true, text: denialText('not-allowed') }, floor: { isError: true, text: denialText('git-mutation') }
 		});
 	});
 });

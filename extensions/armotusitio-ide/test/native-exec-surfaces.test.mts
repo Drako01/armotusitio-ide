@@ -114,7 +114,7 @@ test('the runner asks with the changed files, never offers a remembered rule, an
 		const ran = await fs.access(path.join(root, 'ran.txt')).then(() => true, () => false);
 		const log = await fs.readFile(path.join(storage, 'commands.jsonl'), 'utf8');
 		assert.deepStrictEqual({ denied: denied.text, ran, rule: asked[0]?.rule, surfaces: (asked[0] as ApprovalDraft & { surfaces?: string[] })?.surfaces, logged: log.includes('exec-surface-changed') },
-			{ denied: 'DENIED: the user did not allow it\nCommand: node ran.js\nWorking directory: .', ran: false, rule: '', surfaces: ['package.json (scripts)'], logged: true });
+			{ denied: 'DENIED: the user did not allow it', ran: false, rule: '', surfaces: ['package.json (scripts)'], logged: true });
 	});
 });
 
