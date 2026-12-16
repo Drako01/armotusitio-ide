@@ -23,6 +23,8 @@ async function withFixture(autocrlf: 'false' | 'true', work: (fixture: Fixture) 
 	try {
 		execFileSync('git', ['init', '-q', root]);
 		execFileSync('git', ['-C', root, 'config', 'core.autocrlf', autocrlf]);
+		// The fixture deliberately stages LF input to exercise normalization, independent of the host policy.
+		execFileSync('git', ['-C', root, 'config', 'core.safecrlf', 'false']);
 		await fs.writeFile(path.join(root, 'a.txt'), 'one\ntwo\nthree\n');
 		await fs.writeFile(path.join(root, 'gone.txt'), 'delete me\n');
 		await fs.writeFile(path.join(root, 'other.txt'), 'user owned\n');
