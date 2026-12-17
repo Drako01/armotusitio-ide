@@ -9,6 +9,9 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { LolaNotebook, RouteClassifier, shadowAccuracy, type NotebookExample } from '../src/native-lola-notebook.ts';
 import { decisionHealth } from '../src/native-lola-commands.ts';
+import { createChatRuntimeFactory, type ChatRuntimeDeps } from '../src/native-chat-runtime.ts';
+import { HarnessSettings } from '../src/native-settings.ts';
+import { fakeVsCode } from './fake-vscode.mts';
 
 async function withNotebook(work: (notebook: LolaNotebook) => Promise<void>): Promise<void> {
 	const storage = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-notebook-'));
@@ -22,6 +25,48 @@ test('A1: a decision is saved as dudoso with secrets masked; only the outcome or
 	const book = await notebook.read();
 	assert.deepStrictEqual({ settled: settled?.id, labels: book.examples.map(item => item.label), masked: !book.examples[0].request.includes('ghp_abcdefghij') }, { settled: second.id, labels: ['dudoso', 'confirmed'], masked: true });
 }));
+
+test('a late local prediction updates its own example without changing the settled outcome', () => withNotebook(async notebook => {
+	const first = await notebook.remember({ conversationId: 'c1', request: 'fix the header', form: { route: 'edit', reasons: ['x'] } });
+	await notebook.settle('c1', 'confirmed');
+	const next = await notebook.remember({ conversationId: 'c1', request: 'explain the change', form: { route: 'answer', reasons: ['x'] } });
+	await notebook.recordLocalGuess(first.id, 'edit');
+	assert.deepStrictEqual((await notebook.read()).examples.map(({ id, label, local }) => ({ id, label, local })), [
+		{ id: first.id, label: 'confirmed', local: 'edit' },
+		{ id: next.id, label: 'dudoso', local: undefined },
+	]);
+	await notebook.remove(first.id);
+	await notebook.recordLocalGuess(first.id, 'goal');
+	assert.deepStrictEqual((await notebook.read()).examples.map(item => item.id), [next.id]);
+}));
+
+test('a slow shadow model does not delay recorded decisions or start overlapping guesses', { timeout: 3000 }, async t => {
+	const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-lola-shadow-'));
+	const response = Promise.withResolvers<Response>();
+	t.after(async () => {
+		response.resolve(new Response(null, { status: 503 }));
+		await fs.rm(folder, { recursive: true, force: true });
+	});
+	const fetch = t.mock.method(globalThis, 'fetch', () => response.promise);
+	const configuration = { localModelUrl: 'http://127.0.0.1:11434', localModelName: 'test' };
+	const vscode = fakeVsCode({ workspace: { getConfiguration: () => ({
+		get: (key: keyof typeof configuration, fallback: unknown) => configuration[key] ?? fallback
+	}) } });
+	const deps: Partial<ChatRuntimeDeps> = {
+		vscode,
+		context: {},
+		settings: new HarnessSettings(vscode),
+		metricsDirectory: () => folder,
+	};
+	const runtime = createChatRuntimeFactory(deps as ChatRuntimeDeps)({ uri: { fsPath: folder } });
+	const learned = runtime.lola?.learned;
+	assert.ok(learned);
+	for (const request of ['Edit the title', 'Explain the update']) {
+		await learned({ conversationId: 'example', provider: 'codex', request, form: { route: 'edit', reasons: [] }, rung: 'none' });
+	}
+	assert.strictEqual(fetch.mock.callCount(), 1);
+	assert.strictEqual((await new LolaNotebook(folder).read()).examples.length, 2);
+});
 
 test('A2: similar confirmed requests and approved preferences come back; practice never counts as real', () => withNotebook(async notebook => {
 	const real = await notebook.remember({ conversationId: 'c', request: 'yo te autorizo a hacerlo', form: { route: 'goal', reasons: ['x'], continues: 'goal-1' } });

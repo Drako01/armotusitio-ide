@@ -52,6 +52,68 @@ async function session(replies: Array<string | AgentOutcome>, context: Partial<C
 	return { chat, ...fake, snapshots, store, cleanup: () => fs.rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
 }
 
+test('/editar starts the guarded writer once without a provider routing call', async () => {
+	const s = await session([]);
+	try {
+		s.runtime.converse = async () => assert.fail('An explicit edit must not call the planner');
+		await s.chat.send('/editar Ajustá el título\ny su descripción');
+		assert.deepStrictEqual(s.calls.map(call => call.kind), ['implement']);
+		assert.match(s.calls[0].instruction, /Ajustá el título\ny su descripción/);
+		assert.doesNotMatch(s.calls[0].instruction, /\/editar/);
+		assert.deepStrictEqual(s.chat.snapshot().messages.at(-1)?.run?.verification.gates, [{ id: 'unit', status: 'passed' }]);
+		s.setWriter(false);
+		await s.chat.send('/editar Reemplazá el título');
+		assert.deepStrictEqual(s.calls.map(call => call.kind), ['implement']);
+		assert.strictEqual(s.chat.snapshot().messages.at(-1)?.role, 'notice');
+	} finally { await s.cleanup(); }
+});
+
+test('edit timing records an observed edit, provider invocations and only executed gate work', async () => {
+	const s = await session([]);
+	try {
+		const implement = s.runtime.implement;
+		s.runtime.implement = async (request, hooks, signal) => {
+			hooks.step?.({ id: 'edit', kind: 'edit', label: 'clients.ts', status: 'ok' });
+			const result = await implement(request, hooks, signal);
+			result.verification.evidence = [
+				{ gate: 'unit', kind: 'test', source: 'ide-gate', status: 'passed', startedAt: new Date(10).toISOString(), finishedAt: new Date(25).toISOString() },
+				{ gate: 'syntax', kind: 'other', source: 'cache', status: 'passed', startedAt: new Date(10).toISOString(), finishedAt: new Date(250).toISOString() }
+			];
+			return result;
+		};
+		await s.chat.send('/editar Ajustar cliente');
+		const sample = s.chat.snapshot().messages.at(-1)?.run?.timing;
+		assert.ok(sample && sample.firstEditMs !== undefined && sample.firstEditMs <= sample.wallMs);
+		assert.deepEqual([sample.providerInvocations, sample.approvals, sample.gatesRun, sample.gateWorkMs], [1, 0, 1, 15]);
+	} finally { await s.cleanup(); }
+});
+
+test('/editar stays direct when queued behind another turn', { timeout: 3000 }, async () => {
+	const s = await session([]);
+	const started = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	const implement = s.runtime.implement;
+	s.runtime.implement = async (...args) => {
+		started.resolve();
+		await resume.promise;
+		return implement(...args);
+	};
+	try {
+		s.runtime.converse = async () => assert.fail('A queued explicit edit must not call the planner');
+		const first = s.chat.send('/editar Primer cambio');
+		await started.promise;
+		await s.chat.send('/editar Segundo cambio');
+		assert.strictEqual(s.chat.snapshot().queue?.[0]?.text, '/editar Segundo cambio');
+		resume.resolve();
+		await first;
+		assert.deepStrictEqual(s.calls.map(call => call.kind), ['implement', 'implement']);
+		assert.match(s.calls[1].instruction, /Segundo cambio/);
+	} finally {
+		resume.resolve();
+		await s.cleanup();
+	}
+});
+
 test('Debug records redacted evidence and stays read-only until its diagnostic plan is approved', async () => {
 	const s = await session([plan('Diagnose failing test', ['Reproduce', 'Hypothesis', 'Bounded experiment', 'Fix', 'Regression test'])]);
 	try {

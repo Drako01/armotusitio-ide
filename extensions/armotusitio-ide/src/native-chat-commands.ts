@@ -25,6 +25,7 @@ import { redactSecrets } from './native-redact.ts';
 import { skillsListing } from './native-chat-skills.ts';
 import { runProjectMemoryCommand } from './native-project-memory-command.ts';
 import type { ClaudeIntegrationBridge } from './native-claude-integrations.ts';
+import { latencyPercentiles } from './native-performance.ts';
 
 export type CommandTranslator = (text: string, ...args: string[]) => string;
 export interface ChatCommand {
@@ -81,6 +82,7 @@ export function chatCommands(t: CommandTranslator): ChatCommand[] {
 		{ name: 'deshacer', description: t('Descarta los cambios de la \u00faltima ejecuci\u00f3n.'), session: true },
 		{ name: 'checkpoints', usage: '[restaurar ID]', description: t('Lista los checkpoints granulares que dejaron las herramientas del agente (por turno y herramienta); "restaurar ID" vuelve esos archivos a su estado anterior solo si nadie los edit\u00f3 despu\u00e9s.'), session: true },
 		{ name: 'objetivo', usage: 'PEDIDO', description: t('Manda el pedido directo al modo por etapas (an\u00e1lisis, dise\u00f1o, implementaci\u00f3n, revisi\u00f3n y verificaci\u00f3n), sin que la IA decida el camino. Primero aprob\u00e1s la carta con el alcance y el presupuesto.'), session: true },
+		{ name: 'editar', usage: 'PEDIDO', description: t('Empieza un cambio puntual directamente con los permisos, las pruebas y la revisi\u00f3n habituales.'), session: true },
 		{ name: 'objetivos', usage: '[pausar|detener ID]', description: t('Muestra los objetivos aut\u00f3nomos en curso en esta ventana, con su etapa y preguntas pendientes; "pausar" o "detener" act\u00faan en el pr\u00f3ximo punto seguro.'), session: true },
 		{ name: 'lease', usage: '[liberar]', description: t('Estado del lease de escritura del Harness propio del proyecto; "liberar" lo retira cuando el IDE muri\u00f3 con \u00e9l.'), session: true },
 		{ name: 'motor', usage: 'COMANDO [ARGUMENTOS]', description: t('Corre un comando del Harness propio del proyecto (por ejemplo pnpm harness:preflight) en la terminal del IDE, donde pod\u00e9s contestar sus preguntas; el resultado queda en la conversaci\u00f3n.'), session: true },
@@ -97,6 +99,7 @@ export function chatCommands(t: CommandTranslator): ChatCommand[] {
 		{ name: 'sesion', usage: 'ID', description: t('Retoma una conversaci\u00f3n guardada del proyecto sin repetir operaciones interrumpidas.'), session: true },
 		{ name: 'auditoria', description: t('\u00daltimas acciones de las herramientas del agente en este proyecto (comandos, git, archivos) y su resultado.'), session: true },
 		{ name: 'costo', description: t('Muestra los tokens que inform\u00f3 el proveedor en el \u00faltimo turno y el uso de los presupuestos de 24 h.'), session: true },
+		{ name: 'rendimiento', description: t('Muestra los tiempos medidos de las ediciones en esta conversaci\u00f3n.'), session: true },
 		{ name: 'estado', description: t('Progreso de las tareas del Harness.'), session: false },
 		{ name: 'comandos', description: t('Acciones disponibles por proyecto.'), session: false },
 		{ name: 'check', usage: '[proyecto]', description: t('Corre las verificaciones r\u00e1pidas del proyecto.'), session: false },
@@ -407,6 +410,23 @@ export async function runSessionCommand(deps: SessionCommandDeps, action: string
 	}
 	if (action === 'doctor') {
 		return deps.doctor ? await deps.doctor(root) : t('El m\u00e9dico de la m\u00e1quina no est\u00e1 disponible en esta ventana.');
+	}
+	if (action === 'rendimiento') {
+		const samples = session.snapshot().messages.flatMap(message => message.run?.timing ? [message.run.timing] : []);
+		if (!samples.length) { return t('Todav\u00eda no hay ediciones medidas en esta conversaci\u00f3n.'); }
+		const lines = (label: string, values: number[]): string[] => {
+			const stats = latencyPercentiles(values);
+			return stats.samples ? [t('{0} · mediana {1}, p95 {2} ({3} muestras)', label, String(stats.median), String(stats.p95), String(stats.samples))] : [];
+		};
+		return [
+			...lines(t('Flujo de edici\u00f3n (ms)'), samples.map(sample => sample.wallMs)),
+			...lines(t('Hasta la primera edici\u00f3n observada (ms)'), samples.flatMap(sample => sample.firstEditMs === undefined ? [] : [sample.firstEditMs])),
+			...lines(t('Invocaciones del Harness al proveedor'), samples.map(sample => sample.providerInvocations)),
+			...lines(t('Solicitudes de permiso'), samples.map(sample => sample.approvals)),
+			...lines(t('Espera acumulada de permisos (ms)'), samples.map(sample => sample.approvalWaitMs)),
+			...lines(t('Pruebas y verificaciones ejecutadas'), samples.map(sample => sample.gatesRun)),
+			...lines(t('Tiempo acumulado de verificaciones (ms)'), samples.map(sample => sample.gateWorkMs))
+		].join('\n');
 	}
 	if (action === 'costo') {
 		const last = session.lastUsage();

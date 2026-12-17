@@ -29,12 +29,12 @@ function host(root: string, mcp: { enabled(): boolean; client: { tools(): Promis
 	const context = { subscriptions: [] as Array<{ dispose(): void }>, globalStorageUri: { fsPath: path.join(root, '.storage') } };
 	const deps: GoalIntegrationDeps = {
 		context, vscode: fakeVsCode(vscode), controller: { mcp }, metricsDirectory: () => path.join(root, '.storage', 'metrics'), ensureTrust: () => true, showError: () => undefined,
-		commandExtras: () => [], providerCallsPer24h: () => 0, resultCache: async () => ({ get: async () => undefined, set: async () => undefined, backend: 'disk', describe: () => '' }),
+		commandExtras: () => [], providerCallsPer24h: () => 0,
 		environmentTemplates: async () => [], systemExec: async () => ({ code: 0, output: '' }), doctorFor: async () => [], servicePreflight: async () => true,
 		launchAgent: async () => { throw Error('HARNESS_TEST_NO_AGENT'); },
 		approvalCard: () => async () => 'deny',
 		deliveryGitTool: () => async () => ({ isError: true, text: 'DENIED: test' }),
-		execSurfaceGuard: () => ({ check: async () => undefined })
+		execSurfaceGuard: () => ({ check: async () => undefined, checkBatch: async commands => commands.map(() => undefined) })
 	};
 	return { folder, prompts, deps, dispose: () => context.subscriptions.forEach(item => item.dispose()) };
 }

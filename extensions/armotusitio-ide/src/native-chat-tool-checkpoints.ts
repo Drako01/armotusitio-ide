@@ -227,8 +227,8 @@ export class ChatToolCheckpointRecorder {
 	private readonly storage: string;
 	constructor(root: string, storage: string) { this.root = root; this.storage = storage; }
 
-	async begin(): Promise<void> {
-		this.initial = this.previous = await captureWorkingTree(this.root);
+	async begin(snapshot?: WorkingTreeSnapshot): Promise<void> {
+		this.initial = this.previous = snapshot ?? await captureWorkingTree(this.root);
 		if (this.previous.source !== 'git') { this.ambiguous = true; }
 	}
 	observe(step: ChatStep): void {

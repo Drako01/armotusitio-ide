@@ -67,6 +67,28 @@ test('an install with edited dependencies or lockfile asks, while the task comma
 	});
 });
 
+test('verification shares one check for the same surfaces and approval leaves other surfaces untouched', async () => {
+	await withProject(async ({ root, file }) => {
+		const guard = createExecSurfaceGuard(root, [], file);
+		await ensureExecSurfaceBaseline(root, [], file);
+		await fs.writeFile(path.join(root, 'package.json'), manifest({ test: 'node updated.js' }, { dependencies: { a: '2.0.0' } }));
+		const commands = [
+			{ executable: 'pnpm', args: ['test'] },
+			{ executable: 'npm', args: ['run', 'lint'] },
+			{ executable: 'npm', args: ['ci'] },
+			{ executable: 'node', args: ['--version'] }
+		];
+		const [testCheck, lintCheck, installCheck, probe] = await guard.checkBatch(commands);
+		assert.ok(testCheck && installCheck);
+		assert.equal(testCheck, lintCheck);
+		assert.equal(probe, undefined);
+		await testCheck.accept();
+		const next = await guard.checkBatch(commands);
+		assert.equal(next[0], undefined);
+		assert.deepEqual(next[2]?.changes, installCheck.changes);
+	});
+});
+
 test('the first baseline is the state before the agent; subprojects are inspected and paths outside the project are ignored', async () => {
 	await withProject(async ({ root, file }) => {
 		await fs.mkdir(path.join(root, 'apps', 'web'), { recursive: true });

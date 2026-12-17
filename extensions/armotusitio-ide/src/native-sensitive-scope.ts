@@ -18,6 +18,7 @@ const MAX_DIRECTORIES_PER_TREE = 1500;
 const MAX_SENSITIVE_FILES = 2000;
 const MAX_SECRET_BYTES = 1024 * 1024;
 const MAX_DEPTH = 14;
+const DIRECTORY_READ_CONCURRENCY = 16;
 const SKIP_DIRS = new Set([
 	'.git', 'node_modules', 'dist', 'build', 'out', '.next', '.turbo', 'coverage', '.cache',
 	'.venv', 'venv', 'vendor', 'target', '.artifacts', '.idea', '.vscode-test', '__pycache__',
@@ -62,26 +63,34 @@ function collectSecret(state: ScanState, relative: string): void {
 async function walk(root: string, start: string, state: ScanState): Promise<void> {
 	const queue = [start];
 	let treeDirectories = 0;
-	while (queue.length) {
-		const relative = queue.shift()!;
-		if (++treeDirectories > MAX_DIRECTORIES_PER_TREE || ++state.directories > MAX_DIRECTORIES) {
-			for (const pending of [relative, ...queue]) { state.unscanned.add(treeOf(pending)); }
+	let cursor = 0;
+	while (cursor < queue.length) {
+		const batchSize = Math.min(DIRECTORY_READ_CONCURRENCY, MAX_DIRECTORIES_PER_TREE - treeDirectories, MAX_DIRECTORIES - state.directories);
+		if (batchSize === 0) {
+			for (const pending of queue.slice(cursor)) { state.unscanned.add(treeOf(pending)); }
 			return;
 		}
-		let entries;
-		try { entries = await fs.readdir(path.join(root, relative), { withFileTypes: true }); } catch (error) {
+		const batch = queue.slice(cursor, cursor + batchSize);
+		const listings = await Promise.all(batch.map(relative => fs.readdir(path.join(root, relative), { withFileTypes: true }).catch(error => {
 			const code = (error as NodeJS.ErrnoException).code;
-			if (code === 'ENOENT') { continue; }
-			// A folder the user cannot read (for example one another tool locked with its own ACL) is reported, not fatal.
-			if (code === 'EPERM' || code === 'EACCES') { state.unscanned.add(treeOf(relative)); continue; }
+			if (code === 'ENOENT') { return []; }
+			if (code === 'EPERM' || code === 'EACCES') { return undefined; }
 			throw error;
-		}
-		for (const entry of entries) {
-			const child = relative ? relative + '/' + entry.name : entry.name;
-			if (!entry.isDirectory()) { collectSecret(state, child); continue; }
-			if (isSkippedDirectory(child)) { continue; }
-			if (child.split('/').length > MAX_DEPTH) { state.unscanned.add(leadingFolders(child, 3)); continue; }
-			queue.push(child);
+		})));
+		cursor += batch.length;
+		treeDirectories += batch.length;
+		state.directories += batch.length;
+		// Apply results in walk order so the same budgets and folders are inspected regardless of which read finishes first.
+		for (const [index, relative] of batch.entries()) {
+			const entries = listings[index];
+			if (!entries) { state.unscanned.add(treeOf(relative)); continue; }
+			for (const entry of entries) {
+				const child = relative ? relative + '/' + entry.name : entry.name;
+				if (!entry.isDirectory()) { collectSecret(state, child); continue; }
+				if (isSkippedDirectory(child)) { continue; }
+				if (child.split('/').length > MAX_DEPTH) { state.unscanned.add(leadingFolders(child, 3)); continue; }
+				queue.push(child);
+			}
 		}
 	}
 }

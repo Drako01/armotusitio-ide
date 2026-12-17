@@ -9,10 +9,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { NativeHarness, approvalDigest, validateNativePlan, selectNativeWave, prioritizeGates, impactedGates } from '../src/native-harness.ts';
 
-async function fixture() {
+async function fixture(workers = 2) {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-native-test-'));
 	const project = path.join(dir, 'project'); await fs.mkdir(project);
-	return { project, engine: new NativeHarness(project, path.join(dir, 'state')), cleanup: () => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
+	return { project, engine: new NativeHarness(project, path.join(dir, 'state'), () => workers), cleanup: () => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
 }
 test('plan rejects cycles and invalid commands', () => {
 	assert.throws(() => validateNativePlan({ schemaVersion: 1, gates: [{ id: 'a', executable: 'node', args: [], dependsOn: ['b'] }, { id: 'b', executable: 'node', args: [], dependsOn: ['a'] }] }), /HARNESS_CYCLE/);
@@ -192,21 +192,24 @@ test('independent gates run concurrently and dependent gate waits for both', asy
 		assert.ok(Date.parse(attempt.results[2].startedAt) >= Date.parse(attempt.results[1].endedAt));
 	} finally { await f.cleanup(); }
 });
-test('failed wave does not start dependent gates', async () => {
-	const f = await fixture(); try {
-		const plan = {
-			schemaVersion: 1 as const, gates: [
-				{ id: 'bad', executable: 'node', args: ['-e', 'process.exit(2)'] },
-				{ id: 'other', executable: 'node', args: ['-e', 'console.log("ok")'] },
-				{ id: 'dependent', executable: 'node', args: ['--version'], dependsOn: ['bad'] }
-			]
-		};
-		const task = await f.engine.create('failed parallel', plan);
-		const result = await f.engine.execute(task.id, approvalDigest(plan, await fs.realpath(f.project)), () => true);
-		assert.equal(result.attempts.at(-1)?.status, 'failed');
-		assert.deepEqual(result.attempts.at(-1)?.results.map(r => r.id), ['bad', 'other']);
-	} finally { await f.cleanup(); }
-});
+for (const workers of [1, 2]) {
+	test(`failed wave stops subsequent gates with a worker budget of ${workers}`, async () => {
+		const f = await fixture(workers);
+		try {
+			const plan = {
+				schemaVersion: 1 as const, gates: [
+					{ id: 'bad', executable: 'node', args: ['-e', 'process.exit(2)'] },
+					{ id: 'other', executable: 'node', args: ['-e', 'console.log("ok")'] },
+					{ id: 'dependent', executable: 'node', args: ['--version'], dependsOn: ['bad'] }
+				]
+			};
+			const task = await f.engine.create('failed wave', plan);
+			const result = await f.engine.execute(task.id, approvalDigest(plan, await fs.realpath(f.project)), () => true);
+			assert.equal(result.attempts.at(-1)?.status, 'failed');
+			assert.deepEqual(result.attempts.at(-1)?.results.map(r => r.id), workers === 1 ? ['bad'] : ['bad', 'other']);
+		} finally { await f.cleanup(); }
+	});
+}
 
 test('symbolic task files fail closed', async () => {
 	const f = await fixture(); try {
@@ -325,6 +328,57 @@ test('resource-aware gate scheduler caps concurrency and avoids shared resources
 	assert.deepEqual(selectNativeWave(ready, 2).map(x => x.id), ['a', 'b']);
 	assert.deepEqual(selectNativeWave(ready.map(x => ({ ...x, parallelSafe: false })), 8).map(x => x.id), ['a', 'b']);
 	assert.throws(() => validateNativePlan({ schemaVersion: 1, gates: [{ id: 'bad', executable: 'node', args: [], resources: ['../secret'] }] }), /HARNESS_INVALID_RESOURCES/);
+});
+
+test('preferred gates bring their prerequisites forward and denied gates leave independent work runnable', async () => {
+	const f = await fixture();
+	try {
+		const command = ['--version'];
+		const task = await f.engine.create('Focused verification', {
+			schemaVersion: 1,
+			gates: [
+				{ id: 'full', executable: 'node', args: command, parallelSafe: true },
+				{ id: 'unit', executable: 'node', args: command, dependsOn: ['compile'], parallelSafe: true },
+				{ id: 'compile', executable: 'node', args: command, parallelSafe: true },
+				{ id: 'install', executable: 'node', args: command },
+				{ id: 'integration', executable: 'node', args: command, dependsOn: ['install'] }
+			]
+		});
+		const result = await f.engine.execute(task.id, await f.engine.reviewDigest(task.plan), () => true, undefined, undefined, {
+			preferred: ['unit'], denied: new Set(['install'])
+		});
+		const attempt = result.attempts.at(-1)!;
+		assert.equal(result.revision, task.revision);
+		assert.equal(attempt.status, 'failed');
+		assert.deepEqual(attempt.results.map(gate => [gate.id, gate.status]), [
+			['install', 'cancelled'], ['integration', 'cancelled'], ['compile', 'passed'], ['unit', 'passed'], ['full', 'passed']
+		]);
+		assert.match(attempt.results[1].output, /HARNESS_GATE_DEPENDENCY_BLOCKED: install/);
+	} finally { await f.cleanup(); }
+});
+
+test('automatic reuse covers unchanged declared syntax inputs but reruns executable scripts and changed inputs', async () => {
+	const f = await fixture();
+	try {
+		const file = path.join(f.project, 'input.mjs');
+		await fs.writeFile(file, 'export const greeting = "hola";');
+		const task = await f.engine.create('Syntax and tests', {
+			schemaVersion: 1, inputs: ['input.mjs'],
+			gates: [
+				{ id: 'syntax', executable: 'node', args: ['--check', 'input.mjs'] },
+				{ id: 'test', executable: 'node', args: ['-e', 'process.exit(1)'], dependsOn: ['syntax'] }
+			]
+		});
+		const approval = await f.engine.reviewDigest(task.plan);
+		const execute = () => f.engine.execute(task.id, approval, () => true, undefined, undefined, { reuseSyntaxChecks: true });
+		const first = (await execute()).attempts.at(-1)!;
+		const second = (await execute()).attempts.at(-1)!;
+		assert.equal(second.results[0].reusedFrom, first.id);
+		assert.equal(second.results[1].reusedFrom, undefined);
+		await fs.writeFile(file, 'export const = broken;');
+		const third = (await execute()).attempts.at(-1)!;
+		assert.deepEqual(third.results.map(gate => [gate.id, gate.status, gate.reusedFrom]), [['syntax', 'failed', undefined]]);
+	} finally { await f.cleanup(); }
 });
 
 test('resume reuses passed gates from a safe checkpoint and re-runs only the failed remainder', async () => {

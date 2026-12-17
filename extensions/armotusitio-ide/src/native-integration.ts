@@ -466,7 +466,7 @@ export function registerNativeHarness(context: Host, vscode: VsCode, controller:
 	/** Autonomous goals, deliveries, inline review, decisions and long processes live in their own module. */
 	const goalIntegration = registerGoalIntegration({
 		context, vscode, controller, metricsDirectory, ensureTrust: () => ensureTrust(), showError: error => showError(error), commandExtras,
-		providerCallsPer24h: folder => providerCallsPer24h(folder), resultCache, environmentTemplates, systemExec, doctorFor, servicePreflight, execSurfaceGuard: surfaceGuardOf,
+		providerCallsPer24h: folder => providerCallsPer24h(folder), environmentTemplates, systemExec, doctorFor, servicePreflight, execSurfaceGuard: surfaceGuardOf,
 		// A goal's delivery pushes and opens its PR with the chat's git tools; the permissions and remembered rules are the project's.
 		deliveryGitTool: (projectRoot, worktree) => async (name, input) => handleGitTool({
 			root: worktree, env: (await currentCommandEnvironment()).env, logDirectory: path.join(metricsDirectory(projectRoot), 'deliveries', 'logs'),

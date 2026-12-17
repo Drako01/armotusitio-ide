@@ -39,14 +39,18 @@ export async function captureAgentScope(root: string): Promise<ScopeSnapshot> {
 		if ((error as NodeJS.ErrnoException).code === 'ENOENT') { return false; }
 		throw error;
 	});
-	for (const name of SENSITIVE) { hash.update(name + ':' + await fingerprintFile(path.join(root, name))); }
-	const sensitive = await sensitiveScopeDigest(root);
+	const [fingerprints, sensitive, gitHashes] = await Promise.all([
+		Promise.all(SENSITIVE.map(async name => name + ':' + await fingerprintFile(path.join(root, name)))),
+		sensitiveScopeDigest(root),
+		marker ? Promise.all([
+			gitHash(root, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']),
+			gitHash(root, ['diff', '--no-ext-diff', '--binary', 'HEAD']),
+		]) : [],
+	]);
+	for (const fingerprint of fingerprints) { hash.update(fingerprint); }
 	hash.update(sensitive.digest);
-	const { unscanned } = sensitive;
-	if (!marker) { return { source: 'none', digest: hash.digest('hex'), unscanned }; }
-	hash.update(await gitHash(root, ['status', '--porcelain=v1', '-z', '--untracked-files=normal']));
-	hash.update(await gitHash(root, ['diff', '--no-ext-diff', '--binary', 'HEAD']));
-	return { source: 'git', digest: hash.digest('hex'), unscanned };
+	for (const gitDigest of gitHashes) { hash.update(gitDigest); }
+	return { source: marker ? 'git' : 'none', digest: hash.digest('hex'), unscanned: sensitive.unscanned };
 }
 
 export function scopeChanged(before: ScopeSnapshot, after: ScopeSnapshot): boolean {

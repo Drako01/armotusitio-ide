@@ -7,12 +7,12 @@ import { describeEcosystems } from './native-ecosystems.ts';
 import { detectProjectCommands, detectedVerificationPlan } from './native-project-detect.ts';
 import { readProjectInstructions } from './native-project-instructions.ts';
 import { createCommandPolicy } from './native-command-policy.ts';
-import { cardSurfaces, surfaceDetail } from './native-exec-surfaces.ts';
+import { cardSurfaces, surfaceDetail, type SurfaceCheck } from './native-exec-surfaces.ts';
 import { requestApproval } from './native-approval.ts';
 import { parseTransportSetting } from './native-agent-transport.ts';
 import { addUserRule, loadPermissions } from './native-permissions.ts';
 import { windowExtensionServers } from './native-extension-mcp.ts';
-import { impactedGates, nativePlanRevision, prioritizeGates, type Plan } from './native-harness.ts';
+import { blockedNativeGates, impactedGates, nativePlanRevision, type Gate, type Plan } from './native-harness.ts';
 import type { ChatImplementOutcome, ChatRuntime, LolaPorts } from './native-chat-session.ts';
 import { harnessErrorCode, promptBudget, type GateSummary } from './native-chat.ts';
 import { gateKind, type EvidenceEntry, type GateFailure } from './native-task-evidence.ts';
@@ -83,6 +83,7 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 		// Lola's memory and rules (master plan L0-L2): the ledger and the decision log live in the project's Harness storage.
 		const lolaStorage = async (): Promise<string> => metricsDirectory(await rootOf());
 		const notebook = new LolaNotebook(lolaStorage);
+		let localShadowPending = false;
 		const lola: LolaPorts = {
 			notebook,
 			ledger: new TaskLedger(lolaStorage), log: new RouteDecisionLog(lolaStorage),
@@ -91,12 +92,18 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 			memory: async request => settings.learning() ? { preferences: await notebook.approvedPreferences(), examples: await notebook.similar(request) } : { preferences: [], examples: [] },
 			learned: async event => {
 				if (!settings.learning()) { return; }
-				const shadow = RouteClassifier.train((await notebook.read()).examples).predict(event.request).route;
-				// A4: Lola's own local model guesses in shadow too, only when the user serves one on this machine.
+				const projectNotebook = new LolaNotebook(await lolaStorage());
+				const shadow = RouteClassifier.train((await projectNotebook.read()).examples).predict(event.request).route;
+				const example = await projectNotebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}) });
 				const configured = settings.localModel();
 				const endpoint = localModelEndpoint(configured.url, configured.model);
-				const local = endpoint ? (await askLocalModel(endpoint, event.request))?.route : undefined;
-				await notebook.remember({ conversationId: event.conversationId, request: event.request, form: event.form, provider: event.provider, ...(event.teachersAgree ? { teachersAgree: true } : {}), ...(shadow ? { shadow } : {}), ...(local ? { local } : {}) });
+				if (!endpoint || localShadowPending) { return; }
+				localShadowPending = true;
+				// A shadow prediction can complete after the task has started or its outcome has been saved.
+				void askLocalModel(endpoint, event.request).then(answer => {
+					if (answer) { return projectNotebook.recordLocalGuess(example.id, answer.route); }
+					return undefined;
+				}).catch(() => undefined).finally(() => { localShadowPending = false; });
 			},
 			ownRoute: async request => {
 				if (!settings.learning()) { return undefined; }
@@ -228,23 +235,22 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 					return await discardRunChanges(root, diff, new Map(Object.entries(diff.after ?? {})));
 				} finally { await lease?.release().catch(() => undefined); await fence.release(); }
 			},
-			async implement({ provider, instruction, plan, verificationRevision, resumeSession, transport, failedFirst }, hooks, signal) {
+			async implement({ provider, instruction, plan, verificationRevision, resumeSession, transport, failedFirst, verificationTaskId }, hooks, signal) {
 				const root = await rootOf();
 				if (signal.aborted) { throw Error('HARNESS_CANCELLED_BEFORE_START'); }
-				const directory = await skillDirectory();
-				const available = await listEngineeringSkills(root, directory);
+				const [directory, guides, verification] = await Promise.all([skillDirectory(), listProjectGuides(root), verificationOf(root)]);
+				const hasSkills = instruction.includes('<skill ');
+				const available = plan.skills.length ? await listEngineeringSkills(root, directory) : [];
 				const skills = plan.skills.map(name => available.find(skill => skill.name.toLowerCase() === name.toLowerCase()));
 				if (skills.some(skill => !skill)) { throw Error('HARNESS_PROJECT_SKILL_SELECTION_INVALID'); }
-				const selectedBodies: string[] = [];
-				for (const skill of skills) { selectedBodies.push(engineeringSkillContext(skill!, await readEngineeringSkill(root, skill!, directory))); }
-				const skillText = instruction.includes('<skill ') ? '' : selectedBodies.length ? selectedBodies.join('\n\n') : directory ? (await engineeringContext(root, directory, { request: plan.title + ' ' + plan.summary, files: plan.files, mode: 'act', mobile: await detectMobileProject(root) })).context : '';
+				const selectedBodies = await Promise.all(skills.map(async skill => engineeringSkillContext(skill!, await readEngineeringSkill(root, skill!, directory))));
+				const skillText = hasSkills ? '' : selectedBodies.length ? selectedBodies.join('\n\n') : directory ? (await engineeringContext(root, directory, { request: plan.title + ' ' + plan.summary, files: plan.files, mode: 'act', mobile: await detectMobileProject(root) })).context : '';
 				if (Buffer.byteLength(skillText) > 64 * 1024) { throw Error('HARNESS_PROJECT_SKILLS_TOO_LARGE'); }
-				const guides = await listProjectGuides(root);
-				const verification = await verificationOf(root);
 				if ((verification ? nativePlanRevision(verification) : undefined) !== verificationRevision) { throw Error('HARNESS_CHAT_VERIFICATION_CHANGED'); }
 				let gates: GateSummary[] = verification?.gates.map(gate => ({ id: gate.id, status: 'pending' as const })) ?? [];
 				let verificationStatus: ChatImplementOutcome['verification']['status'] = 'skipped';
 				let verificationError: string | undefined;
+				let taskId: string | undefined;
 				let evidence: EvidenceEntry[] = [];
 				let failures: GateFailure[] = [];
 				const maxTurns = implementerMaxTurns();
@@ -269,7 +275,10 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 					onMessage: hooks.message,
 					onStep: step => { toolCheckpoints.observe(step); hooks.step?.(step); },
 					signal,
-					beforeLaunch: async () => { before = await captureWorkingTree(root); await toolCheckpoints.begin(); },
+					beforeLaunch: async () => {
+						before = await captureWorkingTree(root);
+						await toolCheckpoints.begin(before);
+					},
 					afterOutcome: async (outcome, fence) => {
 						// Finalize tool-attributed records while the shared writer fence is held.
 						await toolCheckpoints.finish().catch(() => { void vscode.window.showWarningMessage(vscode.l10n.t('No se pudo persistir un checkpoint granular; la reversi\u00f3n por corrida sigue disponible.')); });
@@ -289,35 +298,54 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 						}
 						// The writer may have changed what a gate runs (a test script, a task file): the user sees it before any gate runs (audit P02).
 						const surfaces = surfaceGuardOf(root, (await policyConfigOf(root)).policy);
-						const checks = (await Promise.all(verification.gates.map(gate => surfaces.check(gate.executable, gate.args)))).filter(check => check !== undefined);
-						if (checks.length) {
-							const changes = [...new Set(checks.flatMap(check => check.changes))];
-							const first = verification.gates[0];
-							const denial = await requestApproval(hooks.approval, {
-								kind: 'run', title: 'Run verification', rule: '', noRemember: 'inexact', command: first.executable, args: first.args, cwd: first.cwd ?? '.',
-								detail: ['gates: ' + verification.gates.map(gate => [gate.executable, ...gate.args].join(' ')).join('; ').slice(0, 300), ...surfaceDetail(changes)], surfaces: cardSurfaces(changes)
-							});
-							if (denial) {
-								verificationStatus = 'failed';
-								verificationError = 'HARNESS_EXEC_SURFACE_CHANGED';
-								gates = verification.gates.map(gate => ({ id: gate.id, status: 'cancelled' }));
-								hooks.gates(gates);
-								return;
-							}
-							for (const check of checks) { await check.accept(); }
-						}
 						hooks.stage('verifying');
 						// Every verification failure, including setup, keeps the agent report and is recorded as failed.
 						try {
+							const denied = new Set<string>();
+							const groups = new Map<SurfaceCheck, Gate[]>();
+							(await surfaces.checkBatch(verification.gates)).forEach((check, index) => {
+								if (!check) { return; }
+								const group = groups.get(check) ?? [];
+								group.push(verification.gates[index]);
+								groups.set(check, group);
+							});
+							for (const [check, group] of groups) {
+								const first = group[0];
+								const denial = await requestApproval(hooks.approval, {
+									kind: 'run', title: 'Run verification: ' + first.id, rule: '', noRemember: 'inexact',
+									command: first.executable, args: first.args, cwd: first.cwd ?? '.',
+									detail: ['affected gates: ' + group.map(gate => gate.id).join(', '), ...surfaceDetail(check.changes)],
+									surfaces: cardSurfaces(check.changes)
+								});
+								if (signal.aborted) {
+									verificationStatus = 'cancelled';
+									gates = verification.gates.map(gate => ({ id: gate.id, status: 'cancelled' }));
+									return;
+								}
+								if (denial) { for (const gate of group) { denied.add(gate.id); } }
+								else { await check.accept(); }
+							}
+							if (groups.size) {
+								// Changes made while approval was pending need a new review.
+								(await surfaces.checkBatch(verification.gates)).forEach((check, index) => {
+									if (check) { denied.add(verification.gates[index].id); }
+								});
+							}
+							const blocked = blockedNativeGates(verification, denied);
+							if (denied.size) { verificationError = 'HARNESS_EXEC_SURFACE_CHANGED'; }
 							const engine = engineFor(root);
 							// Failed gates first (a repair), then the gates the change can affect, then the rest: a breakage shows up soonest and the
 							// engine stops at the first failed wave. Every gate still runs before a pass; the card and evidence keep the reviewed order.
 							const impacted = diff.available ? impactedGates(verification, diff.files.map(file => file.path)) : [];
-							const ordered = prioritizeGates(prioritizeGates(verification, impacted), failedFirst ?? []);
-							const task = await engine.create('Chat: ' + plan.title.slice(0, 280), ordered);
+							const scoped = new Set(verification.gates.filter(gate => gate.cwd && gate.cwd !== '.').map(gate => gate.id));
+							const preferred = [...(failedFirst ?? []), ...impacted.filter(id => scoped.has(id)), ...impacted];
+							const previous = verificationTaskId && verification.inputs?.length ? await engine.get(verificationTaskId).catch(() => undefined) : undefined;
+							const task = previous && previous.revision === verificationRevision ? previous : await engine.create('Chat: ' + plan.title.slice(0, 280), verification);
+							if (verification.inputs?.length) { taskId = task.id; }
 							executions.running.set(folder.uri.toString(), { engine, taskId: task.id }); controller.refresh();
 							// The engine reports each persisted wave: the card advances as gates finish, without polling the ledger.
-							const finished = await engine.execute(task.id, await engine.reviewDigest(ordered), () => authorized(folder), signal, fence, {
+							const finished = await engine.execute(task.id, await engine.reviewDigest(verification), () => authorized(folder), signal, fence, {
+								preferred, denied, reuseSyntaxChecks: true,
 								onProgress: results => hooks.gates(verification.gates.map(gate => ({ id: gate.id, status: results.find(result => result.id === gate.id)?.status ?? 'pending' })))
 							});
 							const attempt = finished.attempts.at(-1);
@@ -327,9 +355,9 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 							evidence = verification.gates.map(gate => {
 								const result = attempt?.results.find(item => item.id === gate.id);
 								const command = [gate.executable, ...gate.args].join(' ');
-								return result
+								return result && !blocked.has(gate.id)
 									? { gate: gate.id, kind: gateKind(gate.id), command, cwd: gate.cwd ?? '.', status: result.status, exitCode: result.exitCode, startedAt: result.startedAt, finishedAt: result.endedAt, source: result.reusedFrom ? 'cache' as const : 'ide-gate' as const, scope: verificationRevision }
-									: { gate: gate.id, kind: gateKind(gate.id), command, cwd: gate.cwd ?? '.', status: 'not-run' as const, source: 'ide-gate' as const, scope: verificationRevision, reason: 'stopped before this gate' };
+									: { gate: gate.id, kind: gateKind(gate.id), command, cwd: gate.cwd ?? '.', status: 'not-run' as const, source: 'ide-gate' as const, scope: verificationRevision, reason: blocked.get(gate.id) ?? 'stopped before this gate' };
 							});
 							failures = (attempt?.results ?? []).filter(result => result.status === 'failed').map(result => ({ id: result.id, exitCode: result.exitCode, output: devSecrets.redact(result.output) }));
 						} catch (error) {
@@ -342,7 +370,7 @@ export function createChatRuntimeFactory(deps: ChatRuntimeDeps) {
 				}).finally(() => server?.dispose());
 				// No gate configured or detected: the ledger says so explicitly instead of staying silent (J-16).
 				if (!verification && agent.status === 'passed') { evidence = [{ gate: 'verification', kind: 'other', status: 'skipped', source: 'ide-gate', reason: 'no verification gates configured or detected for this project' }]; }
-				return { agent, diff, verification: { status: verificationStatus, gates, evidence, failures, ...(verificationError ? { error: verificationError } : {}) } };
+				return { agent, diff, verification: { status: verificationStatus, gates, evidence, failures, ...(taskId ? { taskId } : {}), ...(verificationError ? { error: verificationError } : {}) } };
 			}
 		};
 	};

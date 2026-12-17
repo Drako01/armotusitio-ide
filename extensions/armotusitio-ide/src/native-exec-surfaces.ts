@@ -29,6 +29,7 @@ export interface SurfaceCheck {
 export interface ExecSurfaceGuard {
 	/** `undefined` when the command runs no project definition or nothing changed. */
 	check(command: string, args: readonly string[]): Promise<SurfaceCheck | undefined>;
+	checkBatch(commands: readonly { executable: string; args: readonly string[] }[]): Promise<Array<SurfaceCheck | undefined>>;
 }
 
 /** Files whose whole content defines what a task runs (task runners, build scripts, test bootstraps, package manager hooks). */
@@ -169,26 +170,30 @@ export async function ensureExecSurfaceBaseline(root: string, folders: readonly 
 /** The guard every command path shares: runner tools, Claude's native Bash, Codex approvals and verification gates. */
 export function createExecSurfaceGuard(root: string, folders: readonly string[], file: string): ExecSurfaceGuard {
 	return {
-		async check(command, args) {
-			const kind = surfaceKind(command, args);
-			if (!kind) { return undefined; }
-			const current = await captureExecSurfaces(root, folders);
-			const accepted = await readBaseline(file);
-			if (!accepted) { await writeBaseline(file, current); return undefined; }
-			const prefix = kind + ':';
-			const keys = new Set([...Object.keys(current), ...Object.keys(accepted)].filter(key => key.startsWith(prefix)));
-			const changed = [...keys].filter(key => current[key] !== accepted[key]).sort();
-			if (!changed.length) { return undefined; }
-			return {
-				changes: changed.map(describe),
-				async accept() {
-					const latest = { ...(await readBaseline(file) ?? {}) };
-					for (const key of changed) {
-						if (current[key] === undefined) { delete latest[key]; } else { latest[key] = current[key]; }
+		async check(command, args) { return (await this.checkBatch([{ executable: command, args }]))[0]; },
+		async checkBatch(commands) {
+			const kinds = commands.map(({ executable, args }) => surfaceKind(executable, args));
+			if (!kinds.some(Boolean)) { return kinds.map(() => undefined); }
+			const [current, accepted] = await Promise.all([captureExecSurfaces(root, folders), readBaseline(file)]);
+			if (!accepted) { await writeBaseline(file, current); return kinds.map(() => undefined); }
+			const keys = new Set([...Object.keys(current), ...Object.keys(accepted)]);
+			const checks = new Map<SurfaceKind | undefined, SurfaceCheck>();
+			for (const kind of new Set(kinds)) {
+				if (!kind) { continue; }
+				const changed = [...keys].filter(key => key.startsWith(kind + ':') && current[key] !== accepted[key]).sort();
+				if (!changed.length) { continue; }
+				checks.set(kind, {
+					changes: changed.map(describe),
+					async accept() {
+						const latest = { ...(await readBaseline(file) ?? {}) };
+						for (const key of changed) {
+							if (current[key] === undefined) { delete latest[key]; } else { latest[key] = current[key]; }
+						}
+						await writeBaseline(file, latest);
 					}
-					await writeBaseline(file, latest);
-				}
-			};
+				});
+			}
+			return kinds.map(kind => checks.get(kind));
 		}
 	};
 }

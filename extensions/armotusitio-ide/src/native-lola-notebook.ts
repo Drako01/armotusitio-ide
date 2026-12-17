@@ -112,6 +112,14 @@ export class LolaNotebook {
 		});
 	}
 
+	/** Stores a late shadow prediction without changing the example's outcome or recreating a removed example. */
+	async recordLocalGuess(id: string, route: TaskRoute): Promise<void> {
+		await this.update(book => {
+			const example = book.examples.find(item => item.id === id);
+			if (example) { example.local = route; }
+		});
+	}
+
 	/** The user's own correction or confirmation of one example (from the notebook view). */
 	async label(id: string, label: ExampleLabel): Promise<boolean> {
 		return this.update(book => { const example = book.examples.find(item => item.id === id); if (example) { example.label = label; } return !!example; });

@@ -41,15 +41,19 @@ test('off never isolates or probes, auto falls back visibly, required refuses, a
 });
 
 test('with the host engine a command writes inside the project only and has no network', async t => {
-	const engines = hostSandboxEngines();
-	const available = (await Promise.all(engines.map(engine => engine.available()))).some(Boolean);
-	if (!available) { t.skip('no containment engine on this host'); return; }
 	// The temp folder stays writable for build tools, so the project and the outside folder must live elsewhere.
-	const base = await fs.mkdtemp(path.join(path.resolve(import.meta.dirname, '..', '..', '..', '.build'), 'ats-sandbox-'));
-	await fs.mkdir(path.join(base, 'project'));
-	const root = await fs.realpath(path.join(base, 'project'));
-	const outside = path.join(base, 'outside.txt');
+	const build = path.resolve(import.meta.dirname, '..', '..', '..', '.build');
+	await fs.mkdir(build, { recursive: true });
+	const base = await fs.mkdtemp(path.join(build, 'ats-sandbox-'));
 	try {
+		const fixtureHome = path.join(base, 'fixture-home');
+		const engines = hostSandboxEngines(process.platform, process.env, fixtureHome);
+		const available = (await Promise.all(engines.map(engine => engine.available()))).some(Boolean);
+		if (!available) { t.skip('no containment engine on this host'); return; }
+		await fs.mkdir(path.join(fixtureHome, '.aws'), { recursive: true });
+		await fs.mkdir(path.join(base, 'project'));
+		const root = await fs.realpath(path.join(base, 'project'));
+		const outside = path.join(base, 'outside.txt');
 		const script = `const fs=require('fs');const r=[];const t=(n,f)=>{try{f();r.push(n+':ok')}catch(e){r.push(n+':denied')}};t('inside',()=>fs.writeFileSync('inside.txt','a'));t('outside',()=>fs.writeFileSync(${JSON.stringify(outside)},'a'));require('net').connect(443,'example.com').on('connect',()=>{r.push('network:ok');console.log(r.join(' '));process.exit(0)}).on('error',()=>{r.push('network:denied');console.log(r.join(' '))})`;
 		const result = await runCommand({ root, cwd: '.', command: 'node', args: ['-e', script], env: process.env, logDirectory: path.join(base, 'logs'), sandbox: createCommandSandbox('required', engines) });
 		assert.deepEqual({ output: result.output.trim().split('\n').at(-1), isolated: result.isolation !== 'none' }, { output: 'inside:ok outside:denied network:denied', isolated: true });

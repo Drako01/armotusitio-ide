@@ -26,7 +26,6 @@ import type { DecisionForm } from './native-decision-form.ts';
 import type { CommandPolicyConfig } from './native-command-policy.ts';
 import type { ExecSurfaceGuard } from './native-exec-surfaces.ts';
 import { proposeDefinitionOfDone } from './native-dod.ts';
-import type { ResultCache } from './native-result-cache.ts';
 import { runCommand } from './native-command-runner.ts';
 import { parseExcludedPorts, type DoctorCheck, type Exec } from './native-machine-doctor.ts';
 import { createEnvironment, type EnvironmentTemplate } from './native-ephemeral-env.ts';
@@ -66,7 +65,6 @@ export interface GoalIntegrationDeps {
 	showError(error: unknown): void;
 	commandExtras(): string[];
 	providerCallsPer24h(folder: Host): number;
-	resultCache(root: string): Promise<ResultCache>;
 	environmentTemplates(root: string): Promise<EnvironmentTemplate[]>;
 	systemExec: Exec;
 	doctorFor(root: string): Promise<DoctorCheck[]>;
@@ -419,10 +417,9 @@ export function registerGoalIntegration(deps: GoalIntegrationDeps): GoalIntegrat
 				root: workRoot, projectName: folder.name, charter, goalId, feed: feed(),
 				policy: { subprojects, delegate, extras: [...deps.commandExtras(), ...(options.extras ?? [])] }, surfaces: deps.execSurfaceGuard(workRoot, { subprojects, delegate, extras: [] }), env: { ...baseEnv, ...extraEnv },
 				logDirectory: path.join(storage, goalId + '-logs'),
-				gates: (config?.plan.gates ?? []).map(gate => ({ id: gate.id, command: gate.executable, args: gate.args, cwd: gate.cwd || '.' })),
+				gates: config?.plan.gates ?? [],
 				definitionOfDone: await definitionOfDone(workRoot, subprojects),
 				stopRequested: () => goals.get(goalId)?.control,
-				cache: await deps.resultCache(workRoot),
 				userSaved: live.saved,
 				ask: questions => new Promise(resolve => {
 					live.questions = questions;

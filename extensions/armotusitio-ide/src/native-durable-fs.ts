@@ -8,7 +8,7 @@
  * pids) reaches every caller at once.
  */
 import * as crypto from 'node:crypto';
-import * as fs from 'node:fs/promises';
+import fs, { type FileHandle } from 'node:fs/promises';
 import { isCanonicalDirectory } from './native-path.ts';
 
 /** True while a process with this id exists (EPERM: it exists but belongs to someone else). A pid alone can be reused. */
@@ -26,6 +26,21 @@ export async function safeStorage(storage: string): Promise<void> {
 }
 
 const MAX_RECORD_BYTES = 1024 * 1024;
+const REPLACE_RETRY_DELAYS = [15, 30, 60, 120, 240];
+
+async function replaceDurableFile(source: string, target: string): Promise<void> {
+	for (let attempt = 0; ; attempt++) {
+		try {
+			await fs.rename(source, target);
+			return;
+		} catch (error) {
+			const code = (error as NodeJS.ErrnoException).code;
+			const delay = REPLACE_RETRY_DELAYS[attempt];
+			if (process.platform !== 'win32' || delay === undefined || (code !== 'EPERM' && code !== 'EACCES' && code !== 'EBUSY')) { throw error; }
+			await new Promise(resolve => setTimeout(resolve, delay));
+		}
+	}
+}
 
 /**
  * Write a file so a crash leaves either the old or the new content, never a truncated one: the bytes are flushed to disk
@@ -37,11 +52,13 @@ export async function writeFileDurable(file: string, data: string | Uint8Array, 
 	if (options.maxBytes !== undefined && size > options.maxBytes) { throw Error(options.tooLarge ?? 'HARNESS_CHECKPOINT_UNSAFE_RECORD'); }
 	const target = options.exclusive ? file : file + '.' + crypto.randomUUID() + '.tmp';
 	const handle = await fs.open(target, 'wx', 0o600);
-	try { await handle.writeFile(data); await handle.sync(); }
-	finally { await handle.close(); }
-	if (!options.exclusive) {
-		try { await fs.rename(target, file); }
-		finally { await fs.rm(target, { force: true }); }
+	try {
+		try { await handle.writeFile(data); await handle.sync(); }
+		finally { await handle.close(); }
+		if (!options.exclusive) { await replaceDurableFile(target, file); }
+	} catch (error) {
+		if (!options.exclusive) { await fs.rm(target, { force: true }).catch(() => undefined); }
+		throw error;
 	}
 }
 
@@ -94,7 +111,7 @@ export async function tryFileLock(file: string, options: FileLockOptions = {}): 
 	const owner = crypto.randomUUID();
 	const create = async (): Promise<boolean> => {
 		for (let attempt = 0; ; attempt++) {
-			let handle: fs.FileHandle;
+			let handle: FileHandle;
 			try { handle = await fs.open(file, 'wx', 0o600); }
 			catch (error) {
 				const code = (error as NodeJS.ErrnoException).code;

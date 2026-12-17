@@ -4,7 +4,7 @@
  *--------------------------------------------------------------------------------------------*/
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import * as fs from 'node:fs/promises';
+import fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { withFileLock, writeFileDurable } from '../src/native-durable-fs.ts';
@@ -50,5 +50,24 @@ test('a durable write replaces the whole file, leaves no temporary file and refu
 		await writeFileDurable(file, 'second');
 		const tooLarge = await writeFileDurable(file, 'x'.repeat(10), { maxBytes: 5, tooLarge: 'HARNESS_TEST_TOO_LARGE' }).catch((error: Error) => error.message);
 		assert.deepStrictEqual({ content: await fs.readFile(file, 'utf8'), files: await fs.readdir(folder), tooLarge }, { content: 'second', files: ['state.json'], tooLarge: 'HARNESS_TEST_TOO_LARGE' });
+	});
+});
+
+test('a transient Windows rename failure retries the same durable write and keeps the old record until replacement', { skip: process.platform !== 'win32' }, async t => {
+	await withFolder(async folder => {
+		const file = path.join(folder, 'state.json');
+		await fs.writeFile(file, 'old');
+		const rename = fs.rename;
+		const sources: string[] = [];
+		t.mock.method(fs, 'rename', async (source: string, target: string) => {
+			sources.push(source);
+			assert.strictEqual(await fs.readFile(target, 'utf8'), 'old');
+			if (sources.length === 1) { throw Object.assign(new Error('File in use'), { code: 'EPERM' }); }
+			await rename(source, target);
+		});
+		await writeFileDurable(file, 'new');
+		assert.deepStrictEqual(sources, [sources[0], sources[0]]);
+		assert.strictEqual(await fs.readFile(file, 'utf8'), 'new');
+		assert.deepStrictEqual(await fs.readdir(folder), ['state.json']);
 	});
 });
