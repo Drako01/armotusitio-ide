@@ -96,11 +96,13 @@ export function validateNativePlan(plan: Plan): void {
 	for (const id of seen.keys()) { visit(id); }
 }
 
+const hostWorkerBudget = () => adaptiveWorkerBudget(sampleHostLoad());
+
 /**
  * Preserve legacy two-gate execution; allow up to four only when all candidates explicitly
  * declare safe parallelism, scaled down by observed CPU load and memory pressure.
  */
-export function selectNativeWave(ready: Gate[], availableCpus = adaptiveWorkerBudget(sampleHostLoad())): Gate[] {
+export function selectNativeWave(ready: Gate[], availableCpus = hostWorkerBudget()): Gate[] {
 	if (!ready.length) { return []; }
 	const legacy = ready[0].parallelSafe !== true;
 	const maxWorkers = Math.max(1, Math.min(legacy ? 2 : 4, availableCpus));
@@ -138,7 +140,12 @@ export class NativeHarness {
 	private active = new Set<ChildProcess>(); private abortController?: AbortController;
 	private retryEvidence?: { taskId: string; attemptId: string; signatures: Map<string, string> };
 	private nodeDigest?: { identity: string; digest: string };
-	constructor(projectRoot: string, storageRoot: string) { this.project = projectRoot; this.storage = storageRoot; }
+	private readonly workerBudget: () => number;
+	constructor(projectRoot: string, storageRoot: string, workerBudget = hostWorkerBudget) {
+		this.project = projectRoot;
+		this.storage = storageRoot;
+		this.workerBudget = workerBudget;
+	}
 	private async root(): Promise<string> { return fs.realpath(this.project); }
 	private file(id: string): string { assertId(id); return path.join(this.storage, 'tasks', `${id}.json`); }
 	private lockFile(): string { return path.join(this.storage, 'execution.lock'); }
@@ -395,7 +402,7 @@ export class NativeHarness {
 					const ready = ordered.filter(g => !completed.has(g.id) && (g.dependsOn || []).every(d => completed.has(d)));
 					if (!ready.length) { throw Error('HARNESS_DEPENDENCY_UNRESOLVED'); }
 					await shared.assertCurrent();
-					const wave = selectNativeWave(ready);
+					const wave = selectNativeWave(ready, this.workerBudget());
 					const settled = await Promise.allSettled(wave.map(async gate => {
 						const cwd = await contained(root, gate.cwd);
 						if (!trust() || controller.signal.aborted) { return { id: gate.id, exitCode: null, status: 'cancelled' as const, output: '', startedAt: new Date().toISOString(), endedAt: new Date().toISOString() }; }

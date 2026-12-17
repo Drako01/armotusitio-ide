@@ -9,10 +9,10 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { NativeHarness, approvalDigest, validateNativePlan, selectNativeWave, prioritizeGates, impactedGates } from '../src/native-harness.ts';
 
-async function fixture() {
+async function fixture(workers = 2) {
 	const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ats-native-test-'));
 	const project = path.join(dir, 'project'); await fs.mkdir(project);
-	return { project, engine: new NativeHarness(project, path.join(dir, 'state')), cleanup: () => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
+	return { project, engine: new NativeHarness(project, path.join(dir, 'state'), () => workers), cleanup: () => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
 }
 test('plan rejects cycles and invalid commands', () => {
 	assert.throws(() => validateNativePlan({ schemaVersion: 1, gates: [{ id: 'a', executable: 'node', args: [], dependsOn: ['b'] }, { id: 'b', executable: 'node', args: [], dependsOn: ['a'] }] }), /HARNESS_CYCLE/);
@@ -192,21 +192,24 @@ test('independent gates run concurrently and dependent gate waits for both', asy
 		assert.ok(Date.parse(attempt.results[2].startedAt) >= Date.parse(attempt.results[1].endedAt));
 	} finally { await f.cleanup(); }
 });
-test('failed wave does not start dependent gates', async () => {
-	const f = await fixture(); try {
-		const plan = {
-			schemaVersion: 1 as const, gates: [
-				{ id: 'bad', executable: 'node', args: ['-e', 'process.exit(2)'] },
-				{ id: 'other', executable: 'node', args: ['-e', 'console.log("ok")'] },
-				{ id: 'dependent', executable: 'node', args: ['--version'], dependsOn: ['bad'] }
-			]
-		};
-		const task = await f.engine.create('failed parallel', plan);
-		const result = await f.engine.execute(task.id, approvalDigest(plan, await fs.realpath(f.project)), () => true);
-		assert.equal(result.attempts.at(-1)?.status, 'failed');
-		assert.deepEqual(result.attempts.at(-1)?.results.map(r => r.id), ['bad', 'other']);
-	} finally { await f.cleanup(); }
-});
+for (const workers of [1, 2]) {
+	test(`failed wave stops subsequent gates with a worker budget of ${workers}`, async () => {
+		const f = await fixture(workers);
+		try {
+			const plan = {
+				schemaVersion: 1 as const, gates: [
+					{ id: 'bad', executable: 'node', args: ['-e', 'process.exit(2)'] },
+					{ id: 'other', executable: 'node', args: ['-e', 'console.log("ok")'] },
+					{ id: 'dependent', executable: 'node', args: ['--version'], dependsOn: ['bad'] }
+				]
+			};
+			const task = await f.engine.create('failed wave', plan);
+			const result = await f.engine.execute(task.id, approvalDigest(plan, await fs.realpath(f.project)), () => true);
+			assert.equal(result.attempts.at(-1)?.status, 'failed');
+			assert.deepEqual(result.attempts.at(-1)?.results.map(r => r.id), workers === 1 ? ['bad'] : ['bad', 'other']);
+		} finally { await f.cleanup(); }
+	});
+}
 
 test('symbolic task files fail closed', async () => {
 	const f = await fixture(); try {
