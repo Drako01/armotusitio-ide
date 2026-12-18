@@ -16,7 +16,7 @@ Esta guía es para quien quiere compilar el IDE o modificar su código.
 
 ## Preparar el entorno (Windows)
 
-1. Instalá la versión de Node.js indicada en `.nvmrc`.
+1. Instalá Node.js según [`.nvmrc`](../../.nvmrc) y pnpm según el campo `packageManager` de [`package.json`](../../package.json).
 2. Instalá Visual Studio Build Tools 2022 con **Desktop development with C++**. El detalle está en [Compilación en Windows](../armotusitio-ide/WINDOWS-BUILD.md).
 3. Verificá el entorno sin instalar nada:
 
@@ -27,7 +27,9 @@ node scripts/ats-windows-preflight.mts
 4. Instalá las dependencias:
 
 ```powershell
-npm ci
+pnpm install --frozen-lockfile
+pnpm --dir extensions install --frozen-lockfile
+npm ci --prefix extensions/armotusitio-ide --ignore-scripts --omit=optional --no-audit --no-fund
 ```
 
 ## Compilar y abrir
@@ -46,10 +48,10 @@ Si los íconos aparecen como cuadrados, repetí el primer comando: recupera las 
 npm run check --prefix extensions/armotusitio-ide
 npm test --prefix extensions/armotusitio-ide
 npm run check:conformance --prefix extensions/armotusitio-ide
-npm run hygiene
+pnpm run precommit
 ```
 
-El hook de pre-commit corre la higiene (formato, encabezados de copyright, ESLint) sobre los archivos que cambiaste.
+El hook de pre-commit corre la higiene sobre los archivos que cambiaste. La instalación npm focalizada de la extensión sigue su lockfile propio y coincide con el workflow de CI.
 
 En cada PR que toca la extensión, GitHub corre `check` y `test` con el workflow **ATS IDE Extension**.
 
