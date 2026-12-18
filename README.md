@@ -64,6 +64,8 @@ Más detalles: [Instalación](docs/guia/02-instalacion.md) · [Primeros pasos](d
 
 ## Lola: el Harness de ingeniería
 
+**LOLA — Local Orchestration & Learning Architecture** (Arquitectura local de orquestación y aprendizaje). IA significa Inteligencia Artificial. En ArmoTuSitio IDE, Lola es el Harness integrado: el nombre expresa su orientación técnica, no implica que todas las capacidades de una futura plataforma de IA estén implementadas.
+
 Lola no es un nuevo modelo fundacional ni un reemplazo de Claude Code o Codex. Es una capa de ingeniería que integra esos proveedores con el contexto, las reglas, las herramientas y las verificaciones del proyecto.
 
 ### Cómo trabaja
@@ -228,4 +230,4 @@ Los reportes de errores y las devoluciones técnicas son bienvenidos en [Issues]
 
 ## Licencia y atribución
 
-[MIT](LICENSE.txt). Code - OSS y los componentes de terceros mantienen sus licencias y atribuciones. ArmoTuSitio IDE y Lola: Alejandro Daniel Di Stefano — [ArmoTuSitio.com.ar](https://armotusitio.com.ar).
+[MIT](LICENSE.txt). Code - OSS y los componentes de terceros mantienen sus licencias y atribuciones. ArmoTuSitio IDE y su integración de Lola: Alejandro Daniel Di Stefano — [ArmoTuSitio.com.ar](https://armotusitio.com.ar).
