@@ -21,7 +21,9 @@ En **Actuar**, lo que pedís se hace. Tu mensaje llega primero a la IA, que lo l
 | Un cambio puntual («renombrá `total` a `subtotal`», «corregí el login») | Se lo pasa al agente que edita, con la lista de archivos que la IA anunció. Corre las verificaciones, corrige lo que falle y pasa el cambio por una **revisión independiente**. |
 | Un trabajo grande, con varias partes («una API en Go con su frontend en Next.js, login y base de datos») | Lo ejecuta como **objetivo autónomo** por etapas: análisis, diseño, implementación, revisión y verificación. La carta (alcance y presupuesto) aparece en el chat para que la apruebes; lo pausás o detenés desde ahí. Trabaja en una rama aparte; si el pedido menciona el PR o el push, al terminar sube la rama y abre el pull request contra la rama en la que estabas. Cuando termina, el chat te dice cómo terminó. |
 
-Para mandar un pedido directo al modo por etapas, sin que decida la IA, usá `/objetivo PEDIDO`.
+Para mandar un pedido directo al modo por etapas, sin que decida la IA, usá `/objetivo PEDIDO`. Si querés comenzar una edición explícita sin el turno previo de decisión, usá `/editar PEDIDO` (disponible desde el upgrade 1.151.0); sigue sujeto al escritor autorizado y a las verificaciones del proyecto.
+
+Si elegís **Codex + Claude** en el selector, Codex implementa y corrige, y Claude revisa en solo lectura. Este modo requiere ambos proveedores configurados.
 
 Si la IA no deja una decisión válida, no se ejecuta nada: ves su respuesta y un aviso.
 
@@ -162,6 +164,7 @@ En **Actuar**, el agente puede usar su propio navegador para probar lo que const
 | `/bifurcar` | Sigue en una copia de la sesión; la original queda guardada. |
 | `/deshacer` | Descarta los cambios de la última ejecución. |
 | `/checkpoints [restaurar ID]` | Lista los checkpoints por herramienta (turno, archivos) y restaura uno con la misma confirmación que la paleta. |
+| `/editar PEDIDO` | Ejecuta una edición explícita sin un turno previo de enrutamiento, con los controles habituales. |
 | `/objetivo PEDIDO` | Manda el pedido directo al modo por etapas, sin que la IA decida el camino. Primero aprobás la carta. |
 | `/objetivos [pausar\|detener ID]` | Objetivos autónomos en curso en esta ventana, con estado y preguntas pendientes; pausar o detener en el próximo punto seguro. |
 | `/doctor` | Revisa la máquina y el proyecto. |
@@ -192,7 +195,7 @@ En el menú del chat, «Puntos de restauración» lista las herramientas que edi
 }
 ```
 
-Los roles son `planner` o `reviewer`; `model` es opcional; `tools` solo admite `[]`. Los límites solo pueden bajar los del IDE (máximo 2). El archivo es contexto, nunca permisos: cada lanzamiento sigue pidiendo tu aprobación.
+Los roles son `planner` o `reviewer`; `model` es opcional y permite configurar el modelo del especialista; `tools` solo admite `[]`. Las preferencias `atsHarness.codexModel` y `atsHarness.claudeModel` configuran los modelos del proveedor. No es una política automática de selección de modelo según el riesgo de cada tarea. Los límites solo pueden bajar los del IDE (máximo 2). El archivo es contexto, nunca permisos: cada lanzamiento sigue pidiendo tu aprobación.
 
 ## Más detalle
 
